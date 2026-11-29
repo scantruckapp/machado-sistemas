@@ -229,6 +229,26 @@ export default async function handler(req, res) {
 
     // Rodada completa (agendada) — protegida por senha
     if (!SENHA_CRON() || req.query.chave !== SENHA_CRON()) return res.status(401).json({ mensagem: 'Chave inválida.' });
+    // Mensagem avulsa de teste: ?chave=...&numero=5548999999999 (&modelo=hello_world)
+    if (req.query.numero) {
+      const numero = String(req.query.numero).replace(/\D/g, '');
+      const modelo = req.query.modelo || TEMPLATE();
+      const template = modelo === 'hello_world'
+        ? { name: 'hello_world', language: { code: 'en_US' } }
+        : { name: modelo, language: { code: 'pt_BR' }, components: [{ type: 'body', parameters:
+            ['Felipe', 'Seu pedido está a caminho (TESTE)', 'Tubarão/SC', 'AE000000000BR'].map((t) => ({ type: 'text', text: t })) }] };
+      const r = await fetch(`${GRAPH}/${env('WHATSAPP_PHONE_ID')}/messages`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env('WHATSAPP_TOKEN')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messaging_product: 'whatsapp', to: numero, type: 'template', template }),
+      });
+      const resposta = await r.json().catch(() => ({}));
+      // Dados do número remetente (status, nome aprovado, qualidade)
+      const remetente = await fetch(`${GRAPH}/${env('WHATSAPP_PHONE_ID')}?fields=display_phone_number,verified_name,name_status,status,quality_rating,code_verification_status,platform_type,account_mode`,
+        { headers: { Authorization: `Bearer ${env('WHATSAPP_TOKEN')}` } }).then((x) => x.json()).catch((e) => ({ erro: e.message }));
+      return res.status(200).json({ enviado_para: numero, modelo, http: r.status, resposta, remetente });
+    }
+
     const teste = req.query.teste === '1';
     if (!teste && (!env('WHATSAPP_TOKEN') || !env('WHATSAPP_PHONE_ID'))) return res.status(500).json({ mensagem: 'Faltam WHATSAPP_TOKEN e WHATSAPP_PHONE_ID na Vercel.' });
 
