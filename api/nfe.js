@@ -24,6 +24,48 @@ const responder = async (res, response, extra = {}) => {
   return res.status(response.status).json({ ...data, ...extra });
 };
 
+// ── Copos e potes de papel ──────────────────────────────────────────────────
+// NCM 4823.69.00 (copos/pratos de papel). CONFIRMAR com a contabilidade.
+const NCM_COPOS = '48236900';
+const NOMES_COPOS = {
+  'bb-copo-120':'Copo papel 120ml', 'bb-copo-180':'Copo papel 180ml', 'bb-copo-280':'Copo papel 280ml',
+  'bb-copo-330':'Copo papel 330ml', 'bb-copo-440':'Copo papel 440ml', 'bb-copo-550':'Copo papel 550ml',
+  'bb-pote-290':'Pote papel 290ml', 'bb-pote-500':'Pote papel 500ml',
+  'pr-pote-250':'Pote papel 250ml', 'pr-pote-360':'Pote papel 360ml',
+};
+function itensCopos(pedido, cfop) {
+  const itens = pedido.kits.filter((k) => k.cat === 'copo');
+  const bruto = itens.reduce((s, k) => s + (Number(k.preco) || 0) * (Number(k.qtd) || 0), 0);
+  const fator = bruto > 0 ? (Number(pedido.totalFinal) || bruto) / bruto : 1; // aplica o desconto do pedido
+  return itens.map((k, i) => {
+    const qtd = Number(k.qtd) || 1;
+    const unit = Number(((Number(k.preco) || 0) * fator).toFixed(4));
+    const desc = [NOMES_COPOS[k.prod] || 'Copo de papel',
+      k.prod && k.prod.startsWith('bb-') ? (k.papel === 'kraft' ? 'kraft' : 'branco') : '',
+      k.perso ? 'personalizado' : '',
+      k.tampa && k.tampa !== 'nenhuma' ? 'c/ tampa' : ''].filter(Boolean).join(' ');
+    return {
+      numero_item: i + 1,
+      codigo_produto: (k.prod || 'COPO').toUpperCase(),
+      descricao: desc,
+      codigo_ncm: NCM_COPOS,
+      cfop,
+      unidade_comercial: 'UN',
+      quantidade_comercial: qtd,
+      valor_unitario_comercial: unit,
+      valor_unitario_tributavel: unit,
+      quantidade_tributavel: qtd,
+      unidade_tributavel: 'UN',
+      valor_bruto: Number((unit * qtd).toFixed(2)),
+      inclui_no_total: 1,
+      icms_situacao_tributaria: '400',
+      icms_origem: 0,
+      pis_situacao_tributaria: '07',
+      cofins_situacao_tributaria: '07',
+    };
+  });
+}
+
 // Monta o JSON da nota (venda ou devolução) a partir do pedido
 function montarNota(pedido, opc = {}) {
   const dev = !!opc.devolucao;
@@ -72,7 +114,7 @@ function montarNota(pedido, opc = {}) {
     icms_origem:               0,
     pis_situacao_tributaria:   '07',
     cofins_situacao_tributaria:'07',
-  }] : pedido.kits.map((kit, i) => {
+  }] : (pedido.kits || []).some((k) => k.cat === 'copo') ? itensCopos(pedido, cfop) : pedido.kits.map((kit, i) => {
     const totalQtd = pedido.kits.reduce((s,k)=>s+(Number(k.qtd)||1),0);
     const preco = Number((pedido.totalFinal / totalQtd).toFixed(2));
     const qtd   = Number(kit.qtd) || 1;
@@ -157,7 +199,7 @@ function montarNota(pedido, opc = {}) {
     items: itens,
     formas_pagamento: dev
       ? [{ forma_pagamento: '90', valor_pagamento: 0 }]   // 90 = sem pagamento
-      : [{ forma_pagamento: pgtoCode, valor_pagamento: Number(pedido.totalFinal.toFixed(2)) }],
+      : [{ forma_pagamento: pgtoCode, valor_pagamento: Number(itens.reduce((t, it) => t + it.valor_bruto, 0).toFixed(2)) }],
     modalidade_frete:   modFrete,
     ...transporte,
     finalidade_emissao: dev ? 4 : 1,               // 4 = devolução

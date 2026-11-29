@@ -11,6 +11,36 @@ const PRECOS_KIT = { 1: 1350, 2: 1850, 3: 2350, 4: 2650, 5: 2950, 6: 3250, 7: 80
 const KIT_LABEL = (n) => n === 7 ? "Automação Avulso" : `Kit ${n} baldinhos`;
 const KIT_LABEL_SEL = (n) => n === 7 ? `Automação Avulso — R$ 800,00` : `Kit ${n} — ${fmt(PRECOS_KIT[n])}`;
 
+// ── COPOS E POTES (preço digitado em cada pedido) ───────────────────────────
+const PRODUTOS_COPOS = [
+  {v:"bb-copo-120", l:"Copo Box.Be 120 ml", forn:"Box.Be"},
+  {v:"bb-copo-180", l:"Copo Box.Be 180 ml", forn:"Box.Be"},
+  {v:"bb-copo-280", l:"Copo Box.Be 280 ml", forn:"Box.Be"},
+  {v:"bb-copo-330", l:"Copo Box.Be 330 ml", forn:"Box.Be"},
+  {v:"bb-copo-440", l:"Copo Box.Be 440 ml", forn:"Box.Be"},
+  {v:"bb-copo-550", l:"Copo Box.Be 550 ml", forn:"Box.Be"},
+  {v:"bb-pote-290", l:"Pote Box.Be 290 ml", forn:"Box.Be"},
+  {v:"bb-pote-500", l:"Pote Box.Be 500 ml", forn:"Box.Be"},
+  {v:"pr-pote-250", l:"Pote Prática 250 ml", forn:"Prática"},
+  {v:"pr-pote-360", l:"Pote Prática 360 ml", forn:"Prática"},
+];
+const PAPEIS = [{v:"branco",l:"Branco"},{v:"kraft",l:"Kraft"}];
+const TAMPAS = [{v:"nenhuma",l:"Sem tampa"},{v:"ps",l:"Tampa PS"},{v:"bagaco",l:"Tampa bagaço de cana"},{v:"plastica",l:"Tampa plástica"},{v:"personalizada",l:"Tampa personalizada"}];
+const MIN_COPOS = 2000;
+const novoCopo = () => ({cat:"copo", prod:"bb-copo-280", papel:"branco", perso:true, tampa:"nenhuma", qtd:MIN_COPOS, preco:""});
+const ehCopos = (p) => (p?.kits||[]).some(k=>k.cat==="copo");
+const nomeProd = (v) => (PRODUTOS_COPOS.find(x=>x.v===v)||{}).l || v;
+const valorItem = (k) => k.cat==="copo" ? (Number(k.preco)||0)*(Number(k.qtd)||0) : (PRECOS_KIT[k.tam]||0)*(k.qtd||1);
+const labelItem = (k) => k.cat==="copo"
+  ? `${nomeProd(k.prod)}${k.prod?.startsWith("bb-")?" "+((PAPEIS.find(x=>x.v===k.papel)||{}).l||""):""}${k.perso?" personalizado":" sem personalização"}`
+  : KIT_LABEL(k.tam);
+const detalheItem = (k) => k.cat==="copo"
+  ? `${(Number(k.qtd)||0).toLocaleString("pt-BR")} un × ${fmt(k.preco||0).replace("R$ ","R$ ")}${k.tampa&&k.tampa!=="nenhuma"?" · "+(TAMPAS.find(x=>x.v===k.tampa)||{}).l:""}`
+  : `${k.volt} · x${k.qtd}`;
+const resumoItens = (p) => (p.kits||[]).map(k=>k.cat==="copo"
+  ? `${nomeProd(k.prod)} (${(Number(k.qtd)||0).toLocaleString("pt-BR")} un)`
+  : (k.tam===7?"Automação Avulso":`Kit ${k.tam} (${k.volt})`)).join(", ");
+
 const STATUS_FIN = {
   pendente: { label: "Pendente", cor: "#EF4444" },
   parcial: { label: "Parcial", cor: "#F59E0B" },
@@ -125,6 +155,8 @@ const salvarPedido = async (p) => {
     nfe_ref: p.nfeRef||null,
     frete_pago: p.fretePago||false,
   };
+  // Código de rastreio trocado: limpa o histórico do código antigo
+  if (p._novoRastreio) Object.assign(row, { rastreio_eventos: [], rastreio_etapa: null, rastreio_avisado: null, rastreio_etapa_avisada: null });
   const patchResp = await fetch(`${SUPABASE_URL}/rest/v1/pedidos?id=eq.${p.id}`, {
     method: "PATCH",
     headers: {
@@ -178,8 +210,15 @@ const dias15Uteis = (inicio) => {
   return d.toISOString().split("T")[0];
 };
 
+const diasUteis = (inicio, n) => {
+  const d = new Date(inicio+"T00:00:00");
+  let u = 0;
+  while (u < n) { d.setDate(d.getDate()+1); if(d.getDay()!==0&&d.getDay()!==6) u++; }
+  return d.toISOString().split("T")[0];
+};
+
 const calcKit = (kits, desc) => {
-  const sub = kits.reduce((s,k)=>s+(PRECOS_KIT[k.tam]||0)*(k.qtd||1),0);
+  const sub = kits.reduce((s,k)=>s+valorItem(k),0);
   const dv = sub*((desc||0)/100);
   return {sub, dv, total: sub-dv};
 };
@@ -347,14 +386,17 @@ function Login({onLogin}) {
 }
 
 // ── FORM PEDIDO ───────────────────────────────────────────────────────────────
-function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar}) {
+function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinhos"}) {
   const ed = pedidoInicial || {};
+  const copos = pedidoInicial ? ehCopos(pedidoInicial) : tipo==="copos";
+  const prazoDias = copos ? 10 : 15;
+  const prevEnvio = (d) => diasUteis(d, prazoDias);
   const dp = ed.dataPedido || hoje();
   const [cliente, setCliente] = useState(ed.cliente||"");
   const [tel, setTel] = useState(ed.telefone||"");
   const [dataPedido, setDataPedido] = useState(dp);
-  const [dataEnvio, setDataEnvio] = useState(ed.dataEnvio||dias15Uteis(dp));
-  const [kits, setKits] = useState(ed.kits||[{tam:4,qtd:1,volt:"220v"}]);
+  const [dataEnvio, setDataEnvio] = useState(ed.dataEnvio||prevEnvio(dp));
+  const [kits, setKits] = useState(ed.kits||(copos?[novoCopo()]:[{tam:4,qtd:1,volt:"220v"}]));
   const [desc, setDesc] = useState(ed.desconto||0);
   const [obs, setObs] = useState(ed.obs||"");
   const [entradaValor, setEntradaValor] = useState("");
@@ -447,16 +489,21 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar}) {
     setAnalisando(false);
   };
 
-  const addKit = () => setKits([...kits,{tam:4,qtd:1,volt:"220v"}]);
+  const addKit = () => setKits([...kits, copos?novoCopo():{tam:4,qtd:1,volt:"220v"}]);
   const remKit = (i) => setKits(kits.filter((_,x)=>x!==i));
   const updKit = (i,c,v) => setKits(kits.map((k,x)=>x===i?{...k,[c]:c==="tam"||c==="qtd"?Number(v):v}:k));
-  const onDataPedido = (v) => { setDataPedido(v); setDataEnvio(dias15Uteis(v)); };
+  const onDataPedido = (v) => { setDataPedido(v); setDataEnvio(prevEnvio(v)); };
 
   const {sub, dv, total} = calcKit(kits, desc);
 
   const salvar = () => {
     if(!cliente.trim()) return alert("Informe o nome do cliente!");
     if(!tel.trim()) return alert("Informe o telefone!");
+    if(copos){
+      if(kits.some(k=>!(Number(k.preco)>0))) return alert("Informe o preço unitário de todos os itens!");
+      const abaixo = kits.filter(k=>(Number(k.qtd)||0)<MIN_COPOS);
+      if(abaixo.length && !window.confirm(`Pedido mínimo é ${MIN_COPOS.toLocaleString("pt-BR")} unidades por item.\n\n${abaixo.map(k=>nomeProd(k.prod)+": "+(Number(k.qtd)||0).toLocaleString("pt-BR")+" un").join("\n")}\n\nSalvar assim mesmo?`)) return;
+    }
     if(!telValido(tel) && !window.confirm("O telefone está incompleto.\n\nSem ele, o cliente NÃO recebe os avisos de rastreio no WhatsApp.\n\nSalvar assim mesmo?")) return;
     onSalvar({
       id: ed.id||uid(),
@@ -480,7 +527,7 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar}) {
     <div style={{background:S.bg,minHeight:"100vh",display:"flex",flexDirection:"column"}}>
       <div style={{background:S.card,padding:"14px 18px",display:"flex",alignItems:"center",gap:12,position:"sticky",top:0,zIndex:10}}>
         <button onClick={onCancelar} style={{background:"none",border:"none",color:S.sub,fontSize:22,cursor:"pointer",padding:4}}>←</button>
-        <div style={{fontSize:17,fontWeight:700,color:S.txt}}>{ed.id?"Editar Pedido":"Novo Pedido"}</div>
+        <div style={{fontSize:17,fontWeight:700,color:S.txt}}>{ed.id?"Editar Pedido":"Novo Pedido"} {copos?"· 🥤 Copos":"· 🪣 Baldinhos"}</div>
       </div>
 
       <div style={{flex:1,overflowY:"auto",padding:16,paddingBottom:100}}>
@@ -490,10 +537,37 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar}) {
           <CampoTel value={tel} onChange={setTel}/>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
             <Campo label="Data do pedido" value={dataPedido} onChange={onDataPedido} type="date"/>
-            <Campo label="Prev. envio (15 dias úteis)" value={dataEnvio} onChange={setDataEnvio} type="date"/>
+            <Campo label={`Prev. envio (${prazoDias} dias úteis)`} value={dataEnvio} onChange={setDataEnvio} type="date"/>
           </div>
         </Card>
 
+        {copos ? (
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Copos e potes</div>
+          {kits.map((k,i)=>(
+            <div key={i} style={{background:S.card2,borderRadius:12,padding:14,marginBottom:10,border:"1px solid "+S.borda}}>
+              <Sel label="Produto" value={k.prod} onChange={v=>updKit(i,"prod",v)} opts={PRODUTOS_COPOS.map(x=>({v:x.v,l:x.l}))}/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+                {k.prod.startsWith("bb-")
+                  ? <Sel label="Papel" value={k.papel} onChange={v=>updKit(i,"papel",v)} opts={PAPEIS}/>
+                  : <div style={{marginBottom:13}}><div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>Papel</div><div style={{padding:"11px 0",fontSize:13,color:S.dim}}>Suzano 268 g (padrão)</div></div>}
+                <Sel label="Personalização" value={k.perso?"sim":"nao"} onChange={v=>updKit(i,"perso",v==="sim")} opts={[{v:"sim",l:"Personalizado"},{v:"nao",l:"Sem personalização"}]}/>
+              </div>
+              <Sel label="Tampa" value={k.tampa} onChange={v=>updKit(i,"tampa",v)} opts={TAMPAS}/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+                <Campo label="Quantidade (un)" value={k.qtd} onChange={v=>updKit(i,"qtd",v)} type="number" placeholder="2000"/>
+                <Campo label="Preço unitário (R$)" value={k.preco} onChange={v=>updKit(i,"preco",v)} type="number" placeholder="0,00"/>
+              </div>
+              {(Number(k.qtd)||0)<MIN_COPOS && <div style={{fontSize:12,color:"#F59E0B",marginTop:-6,marginBottom:8}}>⚠️ Abaixo do mínimo de {MIN_COPOS.toLocaleString("pt-BR")} unidades</div>}
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <span style={{fontSize:13,color:S.sub}}>Subtotal: <b style={{color:S.verde}}>{fmt(valorItem(k))}</b></span>
+                {kits.length>1&&<button onClick={()=>remKit(i)} style={{background:"#EF444422",border:"none",color:"#EF4444",borderRadius:8,padding:"5px 10px",cursor:"pointer",fontSize:13}}>✕ Remover</button>}
+              </div>
+            </div>
+          ))}
+          <Btn onClick={addKit} v="secondary" sz="sm">+ Adicionar produto</Btn>
+        </Card>
+        ) : (
         <Card>
           <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Kits</div>
           {kits.map((k,i)=>(
@@ -507,13 +581,14 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar}) {
                 <Campo label="Qtd" value={k.qtd} onChange={v=>updKit(i,"qtd",v)} type="number"/>
               </div>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                <span style={{fontSize:13,color:S.sub}}>Subtotal: <b style={{color:S.verde}}>{fmt((PRECOS_KIT[k.tam]||0)*k.qtd)}</b></span>
+                <span style={{fontSize:13,color:S.sub}}>Subtotal: <b style={{color:S.verde}}>{fmt(valorItem(k))}</b></span>
                 {kits.length>1&&<button onClick={()=>remKit(i)} style={{background:"#EF444422",border:"none",color:"#EF4444",borderRadius:8,padding:"5px 10px",cursor:"pointer",fontSize:13}}>✕ Remover</button>}
               </div>
             </div>
           ))}
           <Btn onClick={addKit} v="secondary" sz="sm">+ Adicionar kit</Btn>
         </Card>
+        )}
 
         <Card>
           <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Desconto</div>
@@ -804,9 +879,16 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
     setAnalisandoFrete(false);
   };
 
-  const salvarEnvio = () => {
-    onAtualizar({...pedido, statusEnvio:statusEnv, rastreio, frete:parseFloat(frete)||0});
+  const salvarEnvio = async () => {
+    const cod = (rastreio||"").replace(/\s/g,"").toUpperCase();
+    if(cod && !/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(cod) && !window.confirm(`"${cod}" não parece um código dos Correios (ex: AA123456789BR).\n\nSalvar assim mesmo?`)) return;
+    const mudou = cod !== (pedido.rastreio||"");
+    const novo = {...pedido, statusEnvio:statusEnv, rastreio:cod, frete:parseFloat(frete)||0};
+    if(mudou){ Object.assign(novo,{rastreioEventos:[],rastreioEtapa:"",rastreioAtualizado:"",_novoRastreio:true}); }
+    setRastreio(cod);
     setEditEnvio(false);
+    await onAtualizar(novo);
+    if(mudou) delete novo._novoRastreio;
   };
 
   const copiarTexto = () => {
@@ -852,15 +934,15 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
 
       <div style={{padding:16}}>
         <Card>
-          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Kits</div>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>{ehCopos(pedido)?"🥤 Copos e potes":"Kits"}</div>
           {pedido.kits.map((k,i)=>(
             <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:i<pedido.kits.length-1?"1px solid "+S.borda:"none"}}>
               {/* ── LABEL CORRETO: Automação Avulso para tam:7 ── */}
               <span style={{color:S.txt,fontWeight:600}}>
-                {KIT_LABEL(k.tam)}
-                <span style={{color:S.dim,fontWeight:400}}> · {k.volt} · x{k.qtd}</span>
+                {labelItem(k)}
+                <span style={{color:S.dim,fontWeight:400}}> · {detalheItem(k)}</span>
               </span>
-              <span style={{color:S.verde,fontWeight:700}}>{fmt((PRECOS_KIT[k.tam]||0)*k.qtd)}</span>
+              <span style={{color:S.verde,fontWeight:700}}>{fmt(valorItem(k))}</span>
             </div>
           ))}
           {pedido.obs&&<div style={{marginTop:14,background:"#F59E0B22",border:"2px solid #F59E0B",borderRadius:12,padding:"12px 14px",display:"flex",gap:10,alignItems:"flex-start"}}><span style={{fontSize:20}}>⚠️</span><div><div style={{fontSize:11,fontWeight:700,color:"#F59E0B",textTransform:"uppercase",letterSpacing:1,marginBottom:4}}>Observações importantes</div><div style={{fontSize:14,color:S.txt,fontWeight:600,lineHeight:1.5}}>{pedido.obs}</div></div></div>}
@@ -871,7 +953,7 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
           <div style={{display:"flex",justifyContent:"space-between",marginBottom:6,fontSize:14,color:S.sub}}><span>Subtotal</span><span>{fmt(pedido.subtotal)}</span></div>
           {pedido.desconto>0&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:6,fontSize:14,color:"#EF4444"}}><span>Desconto ({pedido.desconto}%)</span><span>-{fmt(pedido.descVal)}</span></div>}
           <div style={{display:"flex",justifyContent:"space-between",fontSize:15,fontWeight:700,color:S.txt,borderTop:"1px solid "+S.borda,paddingTop:8,marginTop:4,marginBottom:16}}>
-            <span>Total do kit</span><span>{fmt(pedido.totalFinal)}</span>
+            <span>{ehCopos(pedido)?"Total":"Total do kit"}</span><span>{fmt(pedido.totalFinal)}</span>
           </div>
 
           <div style={{fontSize:13,color:S.sub,marginBottom:8,fontWeight:600}}>Pagamentos recebidos:</div>
@@ -946,10 +1028,10 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
           ):(
             <>
               <div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}><span style={{color:S.sub}}>Status</span><Badge label={STATUS_ENV[pedido.statusEnvio||"aguardando"].label} cor={STATUS_ENV[pedido.statusEnvio||"aguardando"].cor}/></div>
-              {pedido.rastreio&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}><span style={{color:S.sub}}>Rastreio</span><span style={{color:S.txt,fontWeight:600}}>{pedido.rastreio}</span></div>}
+              {pedido.rastreio&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}><span style={{color:S.sub}}>Rastreio</span><span style={{color:S.txt,fontWeight:600,display:"flex",alignItems:"center",gap:8}}>{pedido.rastreio}<button onClick={()=>{setRastreio(pedido.rastreio||"");setEditEnvio(true);}} title="Alterar código de rastreio" style={{background:"none",border:"none",cursor:"pointer",fontSize:14,padding:0}}>✏️</button></span></div>}
               <div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}><span style={{color:S.sub}}>Frete cobrado</span><span style={{color:S.txt}}>{fmt(pedido.frete||0)}</span></div>
               {pedido.dataEnvio&&<div style={{display:"flex",justifyContent:"space-between",fontSize:14}}><span style={{color:S.sub}}>Prev. envio</span><span style={{color:S.txt}}>{fmtD(pedido.dataEnvio)}</span></div>}
-              {pedido.rastreio&&<RastreioTimeline pedido={pedido} onAtualizar={onAtualizar}/>}
+              {pedido.rastreio&&<RastreioTimeline key={pedido.rastreio} pedido={pedido} onAtualizar={onAtualizar}/>}
             </>
           )}
         </Card>
@@ -1314,7 +1396,10 @@ function RastreioTimeline({pedido, onAtualizar}) {
   const [quando, setQuando] = useState(pedido.rastreioAtualizado||"");
   const [carregando, setCarregando] = useState(false);
   const [aberto, setAberto] = useState(false);
-  const atualizar = async () => {
+  // Código novo (sem histórico): busca nos Correios sozinho
+  useEffect(()=>{ if(pedido.rastreio && !(pedido.rastreioEventos||[]).length && !pedido.rastreioAtualizado) setTimeout(()=>atualizar(true),2500); // eslint-disable-next-line
+  },[]);
+  const atualizar = async (silencioso) => {
     setCarregando(true);
     try {
       const r = await fetch("/api/rastreio?id="+encodeURIComponent(pedido.id));
@@ -1322,7 +1407,7 @@ function RastreioTimeline({pedido, onAtualizar}) {
       if(!r.ok) throw new Error(d.mensagem||r.status);
       setEventos(d.rastreio_eventos||[]); setEtapa(d.rastreio_etapa||""); setQuando(new Date().toISOString());
       if(d.status_envio && d.status_envio!==pedido.statusEnvio) onAtualizar({...pedido,statusEnvio:d.status_envio});
-    } catch(e){ alert("Não consegui consultar os Correios: "+e.message); }
+    } catch(e){ if(silencioso!==true) alert("Não consegui consultar os Correios: "+e.message); }
     setCarregando(false);
   };
   const lista = [...eventos].reverse();
@@ -1357,7 +1442,8 @@ function RastreioTimeline({pedido, onAtualizar}) {
 }
 
 // ── LISTA PEDIDOS ─────────────────────────────────────────────────────────────
-function ListaPedidos({pedidos, usuario, onSelecionar}) {
+function ListaPedidos({pedidos: todos, usuario, onSelecionar, tipo="baldinhos"}) {
+  const pedidos = todos.filter(p=>tipo==="copos"?ehCopos(p):!ehCopos(p));
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState("producao");
 
@@ -1438,7 +1524,7 @@ function ListaPedidos({pedidos, usuario, onSelecionar}) {
               </div>
               {/* ── LABEL CORRETO NA LISTA: Automação Avulso para tam:7 ── */}
               <div style={{fontSize:13,color:S.sub,marginBottom:8}}>
-                {p.kits.map(k=>k.tam===7?"Automação Avulso":`Kit ${k.tam} (${k.volt})`).join(", ")}
+                {resumoItens(p)}
               </div>
               {pgtoFaltando && (
                 <div style={{background:"#EF444422",borderRadius:8,padding:"6px 10px",marginBottom:8,fontSize:12,color:"#EF4444",fontWeight:600}}>
@@ -1467,7 +1553,9 @@ function ListaPedidos({pedidos, usuario, onSelecionar}) {
 }
 
 // ── DASHBOARD ─────────────────────────────────────────────────────────────────
-function Dashboard({pedidos, usuario}) {
+function Dashboard({pedidos: todos, usuario}) {
+  const [tipoRel, setTipoRel] = useState("baldinhos");
+  const pedidos = todos.filter(p=>tipoRel==="todos"?true:tipoRel==="copos"?ehCopos(p):!ehCopos(p));
   const [periodo, setPeriodo] = useState("mes");
   const [dataInicio, setDataInicio] = useState("");
   const [dataFim, setDataFim] = useState("");
@@ -1492,7 +1580,13 @@ function Dashboard({pedidos, usuario}) {
   const fat = lista.reduce((s,p)=>s+p.totalFinal,0);
   const recebido = lista.reduce((s,p)=>s+(p.entradas||[]).reduce((ss,e)=>ss+e.valor,0),0);
   const aReceber = fat-recebido;
-  const totalKits = lista.reduce((s,p)=>s+p.kits.reduce((ss,k)=>ss+k.qtd,0),0);
+  const totalKits = lista.reduce((s,p)=>s+p.kits.filter(k=>k.cat!=="copo").reduce((ss,k)=>ss+k.qtd,0),0);
+  const totalCopos = lista.reduce((s,p)=>s+p.kits.filter(k=>k.cat==="copo").reduce((ss,k)=>ss+(Number(k.qtd)||0),0),0);
+  const porCopo = PRODUTOS_COPOS.map(x=>({
+    l:x.l,
+    qtd: lista.reduce((s,p)=>s+p.kits.filter(k=>k.cat==="copo"&&k.prod===x.v).reduce((ss,k)=>ss+(Number(k.qtd)||0),0),0),
+    fat: lista.reduce((s,p)=>s+p.kits.filter(k=>k.cat==="copo"&&k.prod===x.v).reduce((ss,k)=>ss+valorItem(k),0),0),
+  })).filter(x=>x.qtd>0);
   const descTotal = lista.reduce((s,p)=>s+(p.descVal||0),0);
   const agEnvio = lista.filter(p=>(p.statusEnvio||"aguardando")==="aguardando").length;
   const agPgto = lista.filter(p=>sfin(p)==="parcial").length;
@@ -1507,13 +1601,19 @@ function Dashboard({pedidos, usuario}) {
   const porVendedor = usuario.role==="admin"
     ? Object.values(USUARIOS).map(u=>({
         nome:u.nome,
-        kits:lista.filter(p=>p.vendedor===u.nome).reduce((s,p)=>s+p.kits.reduce((ss,k)=>ss+k.qtd,0),0),
+        kits:lista.filter(p=>p.vendedor===u.nome).reduce((s,p)=>s+p.kits.filter(k=>k.cat!=="copo").reduce((ss,k)=>ss+k.qtd,0),0),
+        copos:lista.filter(p=>p.vendedor===u.nome).reduce((s,p)=>s+p.kits.filter(k=>k.cat==="copo").reduce((ss,k)=>ss+(Number(k.qtd)||0),0),0),
         fat:lista.filter(p=>p.vendedor===u.nome).reduce((s,p)=>s+p.totalFinal,0),
-      })).filter(v=>v.kits>0)
+      })).filter(v=>v.fat>0)
     : [];
 
   return (
     <div style={{padding:16}}>
+      <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,marginBottom:12}}>
+        {[{v:"baldinhos",l:"🪣 Baldinhos"},{v:"copos",l:"🥤 Copos"},{v:"todos",l:"Σ Tudo"}].map(t=>(
+          <button key={t.v} onClick={()=>setTipoRel(t.v)} style={{flex:1,background:tipoRel===t.v?S.verde:"none",color:tipoRel===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"9px 0",fontSize:13,fontWeight:700,cursor:"pointer"}}>{t.l}</button>
+        ))}
+      </div>
       <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
         {[{v:"mes",l:"Este mês"},{v:"ano",l:"Este ano"},{v:"tudo",l:"Tudo"},{v:"personalizado",l:"📅 Período"}].map(f=>(
           <button key={f.v} onClick={()=>setPeriodo(f.v)} style={{
@@ -1542,7 +1642,9 @@ function Dashboard({pedidos, usuario}) {
           {l:"Faturamento",v:fmt(fat),c:S.verde},
           {l:"Recebido",v:fmt(recebido),c:"#10B981"},
           {l:"A receber",v:fmt(aReceber),c:"#F59E0B"},
-          {l:"Kits vendidos",v:totalKits,c:"#3B82F6"},
+          tipoRel==="copos" ? {l:"Copos vendidos",v:totalCopos.toLocaleString("pt-BR"),c:"#3B82F6"}
+            : tipoRel==="todos" ? {l:"Kits · Copos",v:`${totalKits} · ${totalCopos.toLocaleString("pt-BR")}`,c:"#3B82F6"}
+            : {l:"Kits vendidos",v:totalKits,c:"#3B82F6"},
         ].map((c,i)=>(
           <div key={i} style={{background:S.card,borderRadius:16,padding:16}}>
             <div style={{fontSize:12,color:S.dim,marginBottom:6}}>{c.l}</div>
@@ -1593,7 +1695,7 @@ function Dashboard({pedidos, usuario}) {
               <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:i<porVendedor.length-1?"1px solid "+S.borda:"none"}}>
                 <div>
                   <div style={{fontSize:14,fontWeight:600,color:S.txt}}>{v.nome}</div>
-                  <div style={{fontSize:12,color:S.dim}}>{v.kits} kits</div>
+                  <div style={{fontSize:12,color:S.dim}}>{[v.kits?v.kits+" kits":"",v.copos?v.copos.toLocaleString("pt-BR")+" copos":""].filter(Boolean).join(" · ")}</div>
                 </div>
                 <div style={{fontSize:15,fontWeight:700,color:S.verde}}>{fmt(v.fat)}</div>
               </div>
@@ -1602,6 +1704,22 @@ function Dashboard({pedidos, usuario}) {
         </>
       )}
 
+      {tipoRel!=="baldinhos"&&(
+      <Card>
+        <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Por produto (copos e potes)</div>
+        {porCopo.length===0&&<div style={{fontSize:13,color:S.dim}}>Sem dados no período</div>}
+        {porCopo.map((k,i)=>(
+          <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:i<porCopo.length-1?"1px solid "+S.borda:"none"}}>
+            <div>
+              <div style={{fontSize:14,fontWeight:600,color:S.txt}}>{k.l}</div>
+              <div style={{fontSize:12,color:S.dim}}>{k.qtd.toLocaleString("pt-BR")} unidades · média {fmt(k.qtd?k.fat/k.qtd:0)}/un</div>
+            </div>
+            <div style={{fontSize:15,fontWeight:700,color:S.verde}}>{fmt(k.fat)}</div>
+          </div>
+        ))}
+      </Card>
+      )}
+      {tipoRel!=="copos"&&
       <Card>
         <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Por tipo de kit</div>
         {porKit.length===0&&<div style={{fontSize:13,color:S.dim}}>Sem dados no período</div>}
@@ -1615,7 +1733,7 @@ function Dashboard({pedidos, usuario}) {
             <div style={{fontSize:15,fontWeight:700,color:S.verde}}>{fmt(k.fat)}</div>
           </div>
         ))}
-      </Card>
+      </Card>}
       <div style={{height:100}}/>
     </div>
   );
@@ -1903,6 +2021,7 @@ export default function App() {
   const [subTela, setSubTela] = useState(null);
   const [pedSel, setPedSel] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [aba, setAba] = useState("baldinhos");
   const pedSelRef = useRef(null);
 
   useEffect(()=>{ carregarDados().then(p=>{setPedidos(p);setLoading(false);}); },[]);
@@ -1978,7 +2097,7 @@ export default function App() {
 
   const pedidoAtivo = pedSel || pedSelRef.current;
 
-  if(subTela==="novo") return <FormPedido usuario={usuario} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
+  if(subTela==="novo") return <FormPedido usuario={usuario} tipo={aba} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
   if(subTela==="editar"&&pedidoAtivo) return <FormPedido usuario={usuario} pedidoInicial={pedidoAtivo} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
   if(subTela==="detalhe"&&pedidoAtivo) return <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario}/>;
 
@@ -1994,7 +2113,7 @@ export default function App() {
           </div>
         </div>
         <div style={{display:"flex",gap:8,alignItems:"center"}}>
-          <button onClick={()=>setSubTela("novo")} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:10,padding:"8px 16px",fontWeight:700,fontSize:14,cursor:"pointer"}}>+ Novo</button>
+          <button onClick={()=>{setTela("pedidos");setSubTela("novo");}} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:10,padding:"8px 16px",fontWeight:700,fontSize:14,cursor:"pointer"}}>+ Novo {aba==="copos"?"🥤":"🪣"}</button>
           <button onClick={()=>setUsuario(null)} style={{background:"none",border:"none",color:S.dim,fontSize:20,cursor:"pointer",padding:4}}>⎋</button>
         </div>
       </div>
@@ -2007,7 +2126,17 @@ export default function App() {
           </div>
         ) : (
           <>
-            {tela==="pedidos"&&<ListaPedidos pedidos={pedidos} usuario={usuario} onSelecionar={p=>{setPedSel(p);setSubTela("detalhe");}}/>}
+            {tela==="pedidos"&&(
+              <>
+                <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,margin:"12px 16px"}}>
+                  {[{v:"baldinhos",l:"🪣 Baldinhos"},{v:"copos",l:"🥤 Copos"}].map(t=>{
+                    const n = pedidos.filter(p=>(t.v==="copos"?ehCopos(p):!ehCopos(p))&&(p.statusEnvio||"aguardando")==="aguardando").length;
+                    return <button key={t.v} onClick={()=>setAba(t.v)} style={{flex:1,background:aba===t.v?S.verde:"none",color:aba===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}{n>0&&<span style={{fontSize:11,marginLeft:6,opacity:0.8}}>({n})</span>}</button>;
+                  })}
+                </div>
+                <ListaPedidos key={aba} tipo={aba} pedidos={pedidos} usuario={usuario} onSelecionar={p=>{setPedSel(p);setSubTela("detalhe");}}/>
+              </>
+            )}
             {tela==="dashboard"&&<Dashboard pedidos={pedidos} usuario={usuario}/>}
             {tela==="nfeavulsa"&&usuario.role==="admin"&&<NfeAvulsa/>}
           </>
