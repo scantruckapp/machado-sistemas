@@ -389,7 +389,7 @@ function Login({onLogin}) {
 function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinhos"}) {
   const ed = pedidoInicial || {};
   const copos = pedidoInicial ? ehCopos(pedidoInicial) : tipo==="copos";
-  const prazoDias = copos ? 10 : 15;
+  const prazoDias = 15;
   const prevEnvio = (d) => diasUteis(d, prazoDias);
   const dp = ed.dataPedido || hoje();
   const [cliente, setCliente] = useState(ed.cliente||"");
