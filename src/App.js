@@ -615,7 +615,8 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
         </Card>
 
         <Card>
-          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>💰 Entrada (pagamento inicial)</div>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>{ed.id?"💰 Adicionar novo pagamento":"💰 Entrada (pagamento inicial)"}</div>
+          {ed.id&&<div style={{fontSize:12,color:S.dim,marginBottom:10}}>Já recebido: <b style={{color:"#10B981"}}>{fmt((ed.entradas||[]).reduce((t,e)=>t+(e.valor||0),0))}</b>. O valor digitado aqui é <b>somado</b>. Para corrigir ou apagar um pagamento já lançado, use o ✏️ ou 🗑️ na tela do pedido.</div>}
           <label style={{display:"block",background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer",marginBottom:10}}>
             <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
               const f=e.target.files[0];
@@ -822,6 +823,24 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
   };
 
   const totalPago = (pedido.entradas||[]).reduce((s,e)=>s+(e.valor||0),0);
+  const editarEntrada = (i) => {
+    const e = (pedido.entradas||[])[i]; if(!e) return;
+    const v = window.prompt(`Corrigir valor do pagamento (${e.tipo} · ${fmtD(e.data)}):`, String(e.valor).replace(".",","));
+    if(v===null) return;
+    const valor = parseFloat(String(v).replace(/\./g,"").replace(",","."));
+    if(!(valor>0)) return alert("Valor inválido. Para apagar o pagamento use o 🗑️.");
+    const d = window.prompt("Data do pagamento (dd/mm/aaaa):", fmtD(e.data));
+    if(d===null) return;
+    const m = d.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const data = m ? `${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}` : e.data;
+    const entradas = pedido.entradas.map((x,j)=>j===i?{...x,valor,data}:x);
+    onAtualizar({...pedido, entradas});
+  };
+  const removerEntrada = (i) => {
+    const e = (pedido.entradas||[])[i]; if(!e) return;
+    if(!window.confirm(`Excluir o pagamento de ${fmt(e.valor)} (${e.tipo} · ${fmtD(e.data)})?`)) return;
+    onAtualizar({...pedido, entradas: pedido.entradas.filter((_,j)=>j!==i)});
+  };
   const saldo = pedido.totalFinal - totalPago;
   const sf = sfin(pedido);
 
@@ -961,9 +980,14 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
           {(pedido.entradas||[]).map((e,i)=>(
             <div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:14,padding:"7px 0",borderBottom:"1px solid "+S.borda}}>
               <span style={{color:S.sub}}>{e.tipo} · {fmtD(e.data)}</span>
-              <span style={{color:"#10B981",fontWeight:700}}>{fmt(e.valor)}</span>
+              <span style={{display:"flex",alignItems:"center",gap:10}}>
+                <span style={{color:"#10B981",fontWeight:700}}>{fmt(e.valor)}</span>
+                <button onClick={()=>editarEntrada(i)} title="Corrigir pagamento" style={{background:"none",border:"none",cursor:"pointer",fontSize:15,padding:2}}>✏️</button>
+                <button onClick={()=>removerEntrada(i)} title="Excluir pagamento" style={{background:"none",border:"none",cursor:"pointer",fontSize:15,padding:2}}>🗑️</button>
+              </span>
             </div>
           ))}
+          {saldo<0&&<div style={{marginTop:10,background:"#F59E0B22",border:"1px solid #F59E0B",borderRadius:10,padding:"8px 12px",fontSize:13,color:"#F59E0B",fontWeight:600}}>⚠️ Pagamentos somam {fmt(-saldo)} a mais que o total. Confira se algum foi lançado em dobro e corrija no ✏️ ou 🗑️.</div>}
 
           <div style={{background:S.card2,borderRadius:12,padding:14,border:"1px solid "+S.borda,marginTop:14}}>
             <div style={{display:"flex",justifyContent:"space-between",marginBottom:6,fontSize:14}}>
