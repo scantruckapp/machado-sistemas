@@ -1,0 +1,2046 @@
+import { useState, useEffect, useRef } from "react";
+
+const USUARIOS = {
+  felipe: { senha: "felipe123", nome: "Felipe", role: "admin" },
+  yasmin: { senha: "yasmin123", nome: "Yasmin", role: "vendedora" },
+};
+
+// ── tam:7 = Automação Avulso (R$800) ─────────────────────────────────────────
+const PRECOS_KIT = { 1: 1350, 2: 1850, 3: 2350, 4: 2650, 5: 2950, 6: 3250, 7: 800 };
+
+const KIT_LABEL = (n) => n === 7 ? "Automação Avulso" : `Kit ${n} baldinhos`;
+const KIT_LABEL_SEL = (n) => n === 7 ? `Automação Avulso — R$ 800,00` : `Kit ${n} — ${fmt(PRECOS_KIT[n])}`;
+
+const STATUS_FIN = {
+  pendente: { label: "Pendente", cor: "#EF4444" },
+  parcial: { label: "Parcial", cor: "#F59E0B" },
+  quitado: { label: "Quitado", cor: "#10B981" },
+};
+
+const STATUS_ENV = {
+  aguardando: { label: "Aguardando envio", cor: "#6B7280" },
+  enviado: { label: "Enviado", cor: "#3B82F6" },
+  entregue: { label: "Entregue", cor: "#10B981" },
+};
+
+// ── SUPABASE CONFIG ───────────────────────────────────────────────────────────
+const SUPABASE_URL = "https://vxkqmrsdpjtoduezqocl.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ4a3FtcnNkcGp0b2R1ZXpxb2NsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU3NTI5MjksImV4cCI6MjEwMTMyODkyOX0.1ni6hBFqJme1mspQ2pY0aBb-vZc_frv4NXkO3Xzvkrk";
+
+const sbFetch = async (path, opts={}) => {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1${path}`, {
+    ...opts,
+    headers: {
+      "apikey": SUPABASE_KEY,
+      "Authorization": `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+      "Prefer": "return=representation",
+      ...(opts.headers||{}),
+    },
+  });
+  if(!r.ok) { const e = await r.text(); throw new Error(e); }
+  const txt = await r.text();
+  return txt ? JSON.parse(txt) : [];
+};
+
+const carregarDados = async () => {
+  try {
+    const rows = await sbFetch("/pedidos?order=criado_em.desc");
+    return rows.map(r => ({
+      id: r.id,
+      cliente: r.cliente,
+      telefone: r.telefone,
+      dataPedido: r.data_pedido,
+      dataEnvio: r.data_envio,
+      kits: r.kits || [],
+      desconto: r.desconto,
+      subtotal: r.subtotal,
+      descVal: r.desc_val,
+      totalFinal: r.total_final,
+      obs: r.obs,
+      vendedor: r.vendedor,
+      entradas: r.entradas || [],
+      statusEnvio: r.status_envio,
+      rastreio: r.rastreio,
+      rastreioEventos: r.rastreio_eventos || [],
+      rastreioEtapa: r.rastreio_etapa || "",
+      rastreioAtualizado: r.rastreio_atualizado || "",
+      frete: r.frete,
+      criadoEm: r.criado_em,
+      clienteRazao: r.cliente_razao,
+      clienteCnpj: r.cliente_cnpj,
+      clienteEmail: r.cliente_email,
+      clienteCep: r.cliente_cep,
+      clienteLogradouro: r.cliente_logradouro,
+      clienteNumero: r.cliente_numero,
+      clienteBairro: r.cliente_bairro,
+      clienteCidade: r.cliente_cidade,
+      clienteUf: r.cliente_uf,
+      clienteIe: r.cliente_ie,
+      formaPgto: r.forma_pgto,
+      statusNfe: r.status_nfe,
+      linkNfe: r.link_nfe,
+      nfeRef: r.nfe_ref,
+      fretePago: r.frete_pago||false,
+    }));
+  } catch(e) {
+    console.error("Erro ao carregar:", e);
+    const b = localStorage.getItem("pedidos_ms");
+    return b ? JSON.parse(b) : [];
+  }
+};
+
+const salvarPedido = async (p) => {
+  const row = {
+    id: p.id,
+    cliente: p.cliente,
+    telefone: p.telefone,
+    data_pedido: p.dataPedido,
+    data_envio: p.dataEnvio,
+    kits: p.kits,
+    desconto: p.desconto,
+    subtotal: p.subtotal,
+    desc_val: p.descVal,
+    total_final: p.totalFinal,
+    obs: p.obs,
+    vendedor: p.vendedor,
+    entradas: p.entradas,
+    status_envio: p.statusEnvio,
+    rastreio: p.rastreio,
+    frete: p.frete,
+    criado_em: p.criadoEm,
+    cliente_razao: p.clienteRazao||null,
+    cliente_cnpj: p.clienteCnpj||null,
+    cliente_email: p.clienteEmail||null,
+    cliente_cep: p.clienteCep||null,
+    cliente_logradouro: p.clienteLogradouro||null,
+    cliente_numero: p.clienteNumero||null,
+    cliente_bairro: p.clienteBairro||null,
+    cliente_cidade: p.clienteCidade||null,
+    cliente_uf: p.clienteUf||null,
+    cliente_ie: p.clienteIe||null,
+    forma_pgto: p.formaPgto||null,
+    status_nfe: p.statusNfe||null,
+    link_nfe: p.linkNfe||null,
+    nfe_ref: p.nfeRef||null,
+    frete_pago: p.fretePago||false,
+  };
+  // Código de rastreio trocado: limpa o histórico do código antigo
+  if (p._novoRastreio) Object.assign(row, { rastreio_eventos: [], rastreio_etapa: null, rastreio_avisado: null, rastreio_etapa_avisada: null });
+  const patchResp = await fetch(`${SUPABASE_URL}/rest/v1/pedidos?id=eq.${p.id}`, {
+    method: "PATCH",
+    headers: {
+      "apikey": SUPABASE_KEY,
+      "Authorization": `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+      "Prefer": "return=representation",
+    },
+    body: JSON.stringify(row),
+  });
+  const patchTxt = await patchResp.text();
+  const patchData = patchTxt ? JSON.parse(patchTxt) : [];
+  if (!patchResp.ok || (Array.isArray(patchData) && patchData.length === 0)) {
+    const postResp = await fetch(`${SUPABASE_URL}/rest/v1/pedidos`, {
+      method: "POST",
+      headers: {
+        "apikey": SUPABASE_KEY,
+        "Authorization": `Bearer ${SUPABASE_KEY}`,
+        "Content-Type": "application/json",
+        "Prefer": "return=representation",
+      },
+      body: JSON.stringify(row),
+    });
+    if (!postResp.ok) {
+      const postErr = await postResp.text();
+      throw new Error(`INSERT falhou: ${postErr}`);
+    }
+  }
+};
+
+const salvarDados = async (pedidos) => {
+  localStorage.setItem("pedidos_ms", JSON.stringify(pedidos));
+  for (const p of pedidos) {
+    try {
+      await salvarPedido(p);
+    } catch(e) {
+      console.error("Erro ao salvar pedido", p.id, e);
+    }
+  }
+};
+
+const fmt = (v) => `R$ ${Number(v||0).toLocaleString("pt-BR",{minimumFractionDigits:2})}`;
+const fmtD = (d) => d ? new Date(d+"T00:00:00").toLocaleDateString("pt-BR") : "—";
+const hoje = () => new Date().toISOString().split("T")[0];
+const uid = () => Date.now().toString(36)+Math.random().toString(36).slice(2);
+
+const dias15Uteis = (inicio) => {
+  const d = new Date(inicio+"T00:00:00");
+  let u = 0;
+  while (u < 15) { d.setDate(d.getDate()+1); if(d.getDay()!==0&&d.getDay()!==6) u++; }
+  return d.toISOString().split("T")[0];
+};
+
+const calcKit = (kits, desc) => {
+  const sub = kits.reduce((s,k)=>s+(PRECOS_KIT[k.tam]||0)*(k.qtd||1),0);
+  const dv = sub*((desc||0)/100);
+  return {sub, dv, total: sub-dv};
+};
+
+const sfin = (p) => {
+  const pago = (p.entradas||[]).reduce((s,e)=>s+(e.valor||0),0);
+  if(pago<=0) return "pendente";
+  if(pago>=p.totalFinal) return "quitado";
+  return "parcial";
+};
+
+// ESTILOS BASE
+const S = {
+  bg: "#0D1117", card: "#1E2530", card2: "#141A22",
+  verde: "#00C896", txt: "#F1F5F9", sub: "#9CA3AF", dim: "#6B7280",
+  borda: "#2D3748",
+};
+
+const Card = ({children, style={}}) => (
+  <div style={{background:S.card, borderRadius:16, padding:18, marginBottom:14, ...style}}>{children}</div>
+);
+
+const Badge = ({label, cor}) => (
+  <span style={{background:cor+"22",color:cor,padding:"4px 10px",borderRadius:20,fontSize:12,fontWeight:700}}>{label}</span>
+);
+
+const Btn = ({children, onClick, v="primary", sz="md", full=false, disabled=false}) => {
+  const cores = {
+    primary:{bg:S.verde,color:"#0D1117"},
+    secondary:{bg:"#2D3748",color:S.txt},
+    danger:{bg:"#EF444422",color:"#EF4444"},
+    ghost:{bg:"transparent",color:S.sub},
+  };
+  const sizes = {sm:{p:"7px 14px",fs:13}, md:{p:"11px 22px",fs:14}, lg:{p:"15px 0",fs:16}};
+  return (
+    <button onClick={onClick} disabled={disabled} style={{
+      background:cores[v].bg, color:cores[v].color,
+      padding:sizes[sz].p, fontSize:sizes[sz].fs,
+      border:"none", borderRadius:12, fontWeight:700,
+      cursor:disabled?"not-allowed":"pointer",
+      opacity:disabled?0.5:1, width:full?"100%":"auto",
+    }}>{children}</button>
+  );
+};
+
+const Campo = ({label, value, onChange, type="text", placeholder=""}) => (
+  <div style={{marginBottom:13}}>
+    {label && <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>{label}</div>}
+    <input type={type} value={value||""} onChange={e=>onChange(e.target.value)} placeholder={placeholder}
+      style={{width:"100%",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,boxSizing:"border-box",outline:"none"}}/>
+  </div>
+);
+
+
+// ── Telefone com máscara por país ──
+const PAISES = [
+  {c:"55",  f:"🇧🇷", n:"Brasil",   min:10, max:11, ex:"(48) 99966-8902"},
+  {c:"595", f:"🇵🇾", n:"Paraguai", min:9,  max:9,  ex:"981 123 456"},
+  {c:"351", f:"🇵🇹", n:"Portugal", min:9,  max:9,  ex:"912 345 678"},
+  {c:"54",  f:"🇦🇷", n:"Argentina",min:10, max:11, ex:"9 11 2345-6789"},
+  {c:"598", f:"🇺🇾", n:"Uruguai",  min:8,  max:8,  ex:"94 123 456"},
+  {c:"1",   f:"🇺🇸", n:"EUA",      min:10, max:10, ex:"(305) 123-4567"},
+  {c:"",    f:"🌐", n:"Outro",     min:6,  max:15, ex:"código do país + número"},
+];
+const mascaraNum = (c, d) => {
+  if(c==="55"){ d=d.slice(0,11);
+    if(d.length<=2) return d.length?"("+d:"";
+    const ddd=d.slice(0,2), r=d.slice(2);
+    if(r.length<=4) return `(${ddd}) ${r}`;
+    const corte = d.length===11?5:4;
+    return `(${ddd}) ${r.slice(0,corte)}${r.length>corte?"-"+r.slice(corte):""}`; }
+  if(c==="1"){ d=d.slice(0,10);
+    if(d.length<=3) return d; if(d.length<=6) return `(${d.slice(0,3)}) ${d.slice(3)}`;
+    return `(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`; }
+  return d.slice(0,15).replace(/(\d{3})(?=\d)/g,"$1 ");
+};
+// "+595 981 123 456" → {c:"595", d:"981123456"}; número antigo sem "+" = Brasil
+const lerTel = (t) => {
+  t=String(t||"").trim();
+  if(!t.startsWith("+")) return {c:"55", d:t.replace(/\D/g,"").replace(/^0+/,"").replace(/^55(?=\d{10,11}$)/,"")};
+  const dig=t.replace(/\D/g,"");
+  const p=PAISES.filter(x=>x.c).sort((a,b)=>b.c.length-a.c.length).find(x=>dig.startsWith(x.c));
+  return p?{c:p.c,d:dig.slice(p.c.length)}:{c:"",d:dig};
+};
+const montarTel = (c,d) => c==="55" ? `+55 ${mascaraNum("55",d)}` : `+${c}${c?" ":""}${mascaraNum(c,d)}`.replace("+ ","+");
+const telValido = (t) => { const {c,d}=lerTel(t); const p=PAISES.find(x=>x.c===c)||PAISES[PAISES.length-1];
+  if(c==="55") return d.length===10||d.length===11; return d.length>=p.min && d.length<=p.max; };
+
+const CampoTel = ({value, onChange}) => {
+  const ini = lerTel(value);
+  const [pais, setPais] = useState(PAISES.find(x=>x.c===ini.c)?ini.c:"");
+  const [dig, setDig] = useState(ini.d);
+  const p = PAISES.find(x=>x.c===pais) || PAISES[PAISES.length-1];
+  const emit = (c,d) => onChange(d ? montarTel(c,d) : "");
+  const trocaPais = (c) => { setPais(c); emit(c,dig); };
+  const trocaNum = (v) => { let d=v.replace(/\D/g,"");
+    if(pais===""){ d=d.slice(0,15); setDig(d); onChange(d?"+"+d:""); return; }
+    d=d.slice(0,p.max); setDig(d); emit(pais,d); };
+  const ok = dig && (pais==="" ? dig.length>=8 : dig.length>=p.min);
+  return (
+    <div style={{marginBottom:13}}>
+      <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>WhatsApp do cliente</div>
+      <div style={{display:"flex",gap:8}}>
+        <select value={pais} onChange={e=>trocaPais(e.target.value)}
+          style={{background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 10px",color:S.txt,fontSize:14,minWidth:150}}>
+          {PAISES.map(x=><option key={x.n} value={x.c}>{x.f} {x.n}{x.c?` +${x.c}`:""}</option>)}
+        </select>
+        <input type="tel" inputMode="numeric" value={pais===""?dig:mascaraNum(pais,dig)} onChange={e=>trocaNum(e.target.value)}
+          placeholder={"ex: "+p.ex}
+          style={{flex:1,background:S.card2,border:"1px solid "+(dig&&!ok?"#e0a030":S.borda),borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,boxSizing:"border-box",outline:"none"}}/>
+      </div>
+      <div style={{fontSize:11,marginTop:4,color:!dig?S.dim:ok?"#2ecc71":"#e0a030"}}>
+        {!dig ? (pais==="55"?"DDD + número (o 9 do celular entra automático na máscara)":"Digite o número sem o código do país")
+          : ok ? "✓ Número completo — recebe os avisos de rastreio" : `Faltam dígitos (${p.n}: ${p.min}${p.max!==p.min?"–"+p.max:""} números)`}
+      </div>
+    </div>
+  );
+};
+
+const Sel = ({label, value, onChange, opts}) => (
+  <div style={{marginBottom:13}}>
+    {label && <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>{label}</div>}
+    <select value={value||""} onChange={e=>onChange(e.target.value)}
+      style={{width:"100%",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,boxSizing:"border-box"}}>
+      {opts.map(o=><option key={o.v} value={o.v}>{o.l}</option>)}
+    </select>
+  </div>
+);
+
+// ── TELA LOGIN ────────────────────────────────────────────────────────────────
+function Login({onLogin}) {
+  const [usr, setUsr] = useState("");
+  const [pwd, setPwd] = useState("");
+  const [erro, setErro] = useState("");
+
+  const entrar = () => {
+    const u = USUARIOS[usr.trim().toLowerCase()];
+    if(u && u.senha === pwd.trim()) {
+      onLogin({usuario: usr.trim().toLowerCase(), ...u});
+    } else {
+      setErro("Usuário ou senha incorretos");
+    }
+  };
+
+  return (
+    <div style={{minHeight:"100vh",background:S.bg,display:"flex",alignItems:"center",justifyContent:"center",padding:24}}>
+      <div style={{width:"100%",maxWidth:360}}>
+        <div style={{textAlign:"center",marginBottom:36}}>
+          <div style={{fontSize:52,marginBottom:8}}>🪣</div>
+          <div style={{fontSize:26,fontWeight:900,color:S.verde,letterSpacing:-1}}>MACHADO SISTEMAS</div>
+          <div style={{fontSize:13,color:S.dim,marginTop:4}}>Gestão de Pedidos</div>
+        </div>
+        <Card>
+          <Campo label="Usuário" value={usr} onChange={setUsr} placeholder="felipe ou yasmin"/>
+          <Campo label="Senha" value={pwd} onChange={setPwd} type="password" placeholder="••••••••"/>
+          {erro && <div style={{color:"#EF4444",fontSize:13,marginBottom:12,textAlign:"center"}}>{erro}</div>}
+          <Btn onClick={entrar} v="primary" sz="lg" full>Entrar</Btn>
+        </Card>
+        <div style={{textAlign:"center",marginTop:16,fontSize:12,color:S.dim}}>
+          Usuário: <b style={{color:S.sub}}>felipe</b> ou <b style={{color:S.sub}}>yasmin</b> (minúsculo)
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── FORM PEDIDO ───────────────────────────────────────────────────────────────
+function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar}) {
+  const ed = pedidoInicial || {};
+  const dp = ed.dataPedido || hoje();
+  const [cliente, setCliente] = useState(ed.cliente||"");
+  const [tel, setTel] = useState(ed.telefone||"");
+  const [dataPedido, setDataPedido] = useState(dp);
+  const [dataEnvio, setDataEnvio] = useState(ed.dataEnvio||dias15Uteis(dp));
+  const [kits, setKits] = useState(ed.kits||[{tam:4,qtd:1,volt:"220v"}]);
+  const [desc, setDesc] = useState(ed.desconto||0);
+  const [obs, setObs] = useState(ed.obs||"");
+  const [entradaValor, setEntradaValor] = useState("");
+  const [clienteRazao, setClienteRazao] = useState(ed.clienteRazao||"");
+  const [clienteCnpj, setClienteCnpj] = useState(ed.clienteCnpj||"");
+  const [clienteEmail, setClienteEmail] = useState(ed.clienteEmail||"");
+  const [clienteCep, setClienteCep] = useState(ed.clienteCep||"");
+  const [clienteLogradouro, setClienteLogradouro] = useState(ed.clienteLogradouro||"");
+  const [clienteNumero, setClienteNumero] = useState(ed.clienteNumero||"");
+  const [clienteBairro, setClienteBairro] = useState(ed.clienteBairro||"");
+  const [clienteCidade, setClienteCidade] = useState(ed.clienteCidade||"");
+  const [clienteUf, setClienteUf] = useState(ed.clienteUf||"");
+  const [clienteIe, setClienteIe] = useState(ed.clienteIe||"");
+  const [formaPgto, setFormaPgto] = useState(ed.formaPgto||"pix");
+  const [mostrarFiscal, setMostrarFiscal] = useState(false);
+  const [buscandoCepForm, setBuscandoCepForm] = useState(false);
+
+  const buscarCepForm = async (cepRaw) => {
+    const cep = cepRaw.replace(/\D/g,'');
+    if(cep.length !== 8) return;
+    setBuscandoCepForm(true);
+    try {
+      const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+      const d = await r.json();
+      if(!d.erro) {
+        setClienteLogradouro(d.logradouro||"");
+        setClienteBairro(d.bairro||"");
+        setClienteCidade(d.localidade||"");
+        setClienteUf(d.uf||"");
+      }
+    } catch(e) { console.error("CEP não encontrado"); }
+    setBuscandoCepForm(false);
+  };
+
+  const [txtWhatsForm, setTxtWhatsForm] = useState("");
+  const [extraindoForm, setExtraindoForm] = useState(false);
+
+  const extrairDadosWhatsForm = async () => {
+    if(!txtWhatsForm.trim()) return alert("Cole o texto do WhatsApp primeiro!");
+    setExtraindoForm(true);
+    try {
+      const resp = await fetch("/api/extrair", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ texto: txtWhatsForm })
+      });
+      const parsed = await resp.json();
+      if(parsed.erro) throw new Error(parsed.erro);
+      if(parsed.razao)      setClienteRazao(parsed.razao);
+      if(parsed.cnpj)       setClienteCnpj(parsed.cnpj);
+      if(parsed.email)      setClienteEmail(parsed.email);
+      if(parsed.cep)        setClienteCep(parsed.cep);
+      if(parsed.logradouro) setClienteLogradouro(parsed.logradouro);
+      if(parsed.numero)     setClienteNumero(parsed.numero);
+      if(parsed.bairro)     setClienteBairro(parsed.bairro);
+      if(parsed.cidade)     setClienteCidade(parsed.cidade);
+      if(parsed.uf)         setClienteUf(parsed.uf);
+      if(parsed.ie)         setClienteIe(parsed.ie);
+      setMostrarFiscal(true);
+      setTxtWhatsForm("");
+    } catch(e) {
+      alert("Erro ao extrair dados. Preencha manualmente.");
+    }
+    setExtraindoForm(false);
+  };
+
+  const [comprovante, setComprovante] = useState(null);
+  const [analisando, setAnalisando] = useState(false);
+
+  const toBase64 = (file) => new Promise((res,rej)=>{
+    const r = new FileReader();
+    r.onload = () => res(r.result.split(",")[1]);
+    r.onerror = rej;
+    r.readAsDataURL(file);
+  });
+
+  const analisarComprovante = async (file) => {
+    if(!file) return;
+    setAnalisando(true);
+    try {
+      const b64 = await toBase64(file);
+      const resp = await fetch("/api/analisar",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({image:b64, mediaType:file.type, tipo:"pagamento"})
+      });
+      const parsed = await resp.json();
+      if(parsed.valor) setEntradaValor(String(parsed.valor));
+    } catch(e) { alert("Não consegui ler o valor. Digite manualmente."); }
+    setAnalisando(false);
+  };
+
+  const addKit = () => setKits([...kits,{tam:4,qtd:1,volt:"220v"}]);
+  const remKit = (i) => setKits(kits.filter((_,x)=>x!==i));
+  const updKit = (i,c,v) => setKits(kits.map((k,x)=>x===i?{...k,[c]:c==="tam"||c==="qtd"?Number(v):v}:k));
+  const onDataPedido = (v) => { setDataPedido(v); setDataEnvio(dias15Uteis(v)); };
+
+  const {sub, dv, total} = calcKit(kits, desc);
+
+  const salvar = () => {
+    if(!cliente.trim()) return alert("Informe o nome do cliente!");
+    if(!tel.trim()) return alert("Informe o telefone!");
+    if(!telValido(tel) && !window.confirm("O telefone está incompleto.\n\nSem ele, o cliente NÃO recebe os avisos de rastreio no WhatsApp.\n\nSalvar assim mesmo?")) return;
+    onSalvar({
+      id: ed.id||uid(),
+      cliente: cliente.trim(), telefone: tel.trim(),
+      dataPedido, dataEnvio, kits, desconto: Number(desc),
+      subtotal: sub, descVal: dv, totalFinal: total, obs,
+      vendedor: ed.vendedor||usuario.nome,
+      entradas: entradaValor && parseFloat(entradaValor) > 0
+        ? [...(ed.entradas||[]), {id:uid(), valor:parseFloat(entradaValor), data:hoje(), tipo:"Entrada"}]
+        : (ed.entradas||[]),
+      statusEnvio: ed.statusEnvio||"aguardando",
+      rastreio: ed.rastreio||"", frete: ed.frete||0,
+      clienteRazao, clienteCnpj, clienteEmail, clienteCep,
+      clienteLogradouro, clienteNumero, clienteBairro, clienteCidade,
+      clienteUf, clienteIe, formaPgto,
+      criadoEm: ed.criadoEm||new Date().toISOString(),
+    });
+  };
+
+  return (
+    <div style={{background:S.bg,minHeight:"100vh",display:"flex",flexDirection:"column"}}>
+      <div style={{background:S.card,padding:"14px 18px",display:"flex",alignItems:"center",gap:12,position:"sticky",top:0,zIndex:10}}>
+        <button onClick={onCancelar} style={{background:"none",border:"none",color:S.sub,fontSize:22,cursor:"pointer",padding:4}}>←</button>
+        <div style={{fontSize:17,fontWeight:700,color:S.txt}}>{ed.id?"Editar Pedido":"Novo Pedido"}</div>
+      </div>
+
+      <div style={{flex:1,overflowY:"auto",padding:16,paddingBottom:100}}>
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Cliente</div>
+          <Campo label="Nome do cliente" value={cliente} onChange={setCliente} placeholder="Nome completo"/>
+          <CampoTel value={tel} onChange={setTel}/>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            <Campo label="Data do pedido" value={dataPedido} onChange={onDataPedido} type="date"/>
+            <Campo label="Prev. envio (15 dias úteis)" value={dataEnvio} onChange={setDataEnvio} type="date"/>
+          </div>
+        </Card>
+
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Kits</div>
+          {kits.map((k,i)=>(
+            <div key={i} style={{background:S.card2,borderRadius:12,padding:14,marginBottom:10,border:"1px solid "+S.borda}}>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 80px",gap:8,marginBottom:8}}>
+                {/* ── SELECT DE KIT: agora inclui tam:7 = Automação Avulso ── */}
+                <Sel label="Kit" value={k.tam} onChange={v=>updKit(i,"tam",v)}
+                  opts={[1,2,3,4,5,6,7].map(n=>({v:n,l:KIT_LABEL_SEL(n)}))}/>
+                <Sel label="Voltagem" value={k.volt} onChange={v=>updKit(i,"volt",v)}
+                  opts={[{v:"220v",l:"220v"},{v:"110v",l:"110v"}]}/>
+                <Campo label="Qtd" value={k.qtd} onChange={v=>updKit(i,"qtd",v)} type="number"/>
+              </div>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <span style={{fontSize:13,color:S.sub}}>Subtotal: <b style={{color:S.verde}}>{fmt((PRECOS_KIT[k.tam]||0)*k.qtd)}</b></span>
+                {kits.length>1&&<button onClick={()=>remKit(i)} style={{background:"#EF444422",border:"none",color:"#EF4444",borderRadius:8,padding:"5px 10px",cursor:"pointer",fontSize:13}}>✕ Remover</button>}
+              </div>
+            </div>
+          ))}
+          <Btn onClick={addKit} v="secondary" sz="sm">+ Adicionar kit</Btn>
+        </Card>
+
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Desconto</div>
+          <Campo label="Desconto (%)" value={desc} onChange={setDesc} type="number" placeholder="0"/>
+          <div style={{background:S.card2,borderRadius:12,padding:14,border:"1px solid "+S.borda}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:7,fontSize:14,color:S.sub}}>
+              <span>Subtotal</span><span>{fmt(sub)}</span>
+            </div>
+            {Number(desc)>0&&(
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:7,fontSize:14,color:"#EF4444"}}>
+                <span>Desconto ({desc}%)</span><span>-{fmt(dv)}</span>
+              </div>
+            )}
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:16,fontWeight:800,color:S.verde,borderTop:"1px solid "+S.borda,paddingTop:10,marginTop:4}}>
+              <span>Total</span><span>{fmt(total)}</span>
+            </div>
+          </div>
+        </Card>
+
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Observações</div>
+          <textarea value={obs} onChange={e=>setObs(e.target.value)} placeholder="PAC, arcos quadrados, instruções especiais..."
+            style={{width:"100%",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,minHeight:90,boxSizing:"border-box",outline:"none",resize:"vertical"}}/>
+        </Card>
+
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>💰 Entrada (pagamento inicial)</div>
+          <label style={{display:"block",background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer",marginBottom:10}}>
+            <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
+              const f=e.target.files[0];
+              if(f){setComprovante(f);analisarComprovante(f);}
+            }}/>
+            {analisando?(
+              <div style={{color:S.verde,fontSize:13}}>⏳ Lendo comprovante...</div>
+            ):comprovante?(
+              <div style={{color:S.verde,fontSize:13}}>✅ {comprovante.name}<br/><span style={{color:S.dim,fontSize:11}}>Toque para trocar</span></div>
+            ):(
+              <div style={{color:S.verde,fontSize:13}}>📷 Subir comprovante de entrada<br/><span style={{color:S.dim,fontSize:11}}>A IA lê o valor automaticamente</span></div>
+            )}
+          </label>
+          <Campo label="Valor da entrada (R$)" value={entradaValor} onChange={setEntradaValor} type="number" placeholder="0,00"/>
+          {entradaValor && parseFloat(entradaValor) > 0 && (
+            <div style={{background:S.card2,borderRadius:10,padding:12,fontSize:13,color:S.dim}}>
+              Saldo restante após entrada: <b style={{color:"#F59E0B"}}>{fmt((calcKit(kits,desc).total) - parseFloat(entradaValor))}</b>
+            </div>
+          )}
+        </Card>
+
+        <Card>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:mostrarFiscal?12:0}}>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,textTransform:"uppercase",letterSpacing:1}}>🧾 Dados fiscais (NF-e)</div>
+            <button onClick={()=>setMostrarFiscal(!mostrarFiscal)} style={{background:"none",border:"1px solid "+S.borda,borderRadius:8,padding:"4px 12px",color:S.sub,fontSize:12,cursor:"pointer"}}>
+              {mostrarFiscal?"Ocultar":"Preencher"}
+            </button>
+          </div>
+          {mostrarFiscal&&(
+            <>
+              <div style={{background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:12,padding:14,marginBottom:14}}>
+                <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>📋 Colar dados do WhatsApp</div>
+                <textarea
+                  value={txtWhatsForm}
+                  onChange={e=>setTxtWhatsForm(e.target.value)}
+                  placeholder={"Cole aqui o texto com os dados do cliente enviado pelo WhatsApp...\nEx: Razão Social: Ama Food Ltda\nCNPJ: 66.020.703/0001-90\nEndereço: Rua dos Aimorés..."}
+                  style={{width:"100%",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:13,minHeight:90,boxSizing:"border-box",outline:"none",resize:"vertical",marginBottom:10}}
+                />
+                <Btn onClick={extrairDadosWhatsForm} v="primary" full disabled={extraindoForm}>
+                  {extraindoForm ? "⏳ Extraindo dados..." : "✨ Preencher automaticamente"}
+                </Btn>
+                <div style={{fontSize:11,color:S.dim,marginTop:8,textAlign:"center"}}>A IA identifica todos os campos automaticamente</div>
+              </div>
+              <div style={{fontSize:12,color:S.sub,marginBottom:10,textAlign:"center"}}>— ou preencha manualmente —</div>
+              <Campo label="Razão Social / Nome completo" value={clienteRazao} onChange={setClienteRazao} placeholder="Nome ou Razão Social"/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <Campo label="CPF ou CNPJ (só números)" value={clienteCnpj} onChange={setClienteCnpj} placeholder="00000000000"/>
+                <Campo label="IE (se tiver)" value={clienteIe} onChange={setClienteIe} placeholder="Opcional"/>
+              </div>
+              <Campo label="Email" value={clienteEmail} onChange={setClienteEmail} placeholder="email@cliente.com" type="email"/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <div style={{marginBottom:13}}>
+                  <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>CEP</div>
+                  <div style={{display:"flex",gap:8}}>
+                    <input value={clienteCep||""} onChange={e=>{setClienteCep(e.target.value);buscarCepForm(e.target.value);}} placeholder="00000-000"
+                      style={{flex:1,background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,outline:"none"}}/>
+                    {buscandoCepForm&&<div style={{display:"flex",alignItems:"center",color:S.verde,fontSize:13,whiteSpace:"nowrap"}}>⏳ Buscando...</div>}
+                  </div>
+                </div>
+                <Campo label="Número" value={clienteNumero} onChange={setClienteNumero} placeholder="123"/>
+              </div>
+              <Campo label="Logradouro" value={clienteLogradouro} onChange={setClienteLogradouro} placeholder="Rua, Av..."/>
+              <Campo label="Bairro" value={clienteBairro} onChange={setClienteBairro} placeholder="Bairro"/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <Campo label="Cidade" value={clienteCidade} onChange={setClienteCidade} placeholder="Cidade"/>
+                <Campo label="UF" value={clienteUf} onChange={setClienteUf} placeholder="SC"/>
+              </div>
+              <Sel label="Forma de pagamento" value={formaPgto} onChange={setFormaPgto}
+                opts={[{v:"pix",l:"PIX"},{v:"cartao",l:"Cartão"},{v:"boleto",l:"Boleto"}]}/>
+            </>
+          )}
+        </Card>
+      </div>
+
+      <div style={{position:"fixed",bottom:0,left:0,right:0,background:S.card,borderTop:"1px solid "+S.borda,padding:16,display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,zIndex:100}}>
+        <Btn onClick={onCancelar} v="secondary" full>Cancelar</Btn>
+        <Btn onClick={salvar} v="primary" full>✓ Salvar Pedido</Btn>
+      </div>
+    </div>
+  );
+}
+
+// ── DETALHE PEDIDO ────────────────────────────────────────────────────────────
+function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usuario}) {
+  const [novaEnt, setNovaEnt] = useState("");
+  const [comprovante, setComprovante] = useState(null);
+  const [analisando, setAnalisando] = useState(false);
+  const [frete, setFrete] = useState(pedido.frete||"");
+  const [rastreio, setRastreio] = useState(pedido.rastreio||"");
+  const [statusEnv, setStatusEnv] = useState(pedido.statusEnvio||"aguardando");
+  const [editEnvio, setEditEnvio] = useState(false);
+  const [compFrete, setCompFrete] = useState(null);
+  const [analisandoFrete, setAnalisandoFrete] = useState(false);
+  const [textoRastreio, setTextoRastreio] = useState("");
+  const [copiado, setCopiado] = useState(false);
+  const [editFiscal, setEditFiscal] = useState(false);
+  const [fRazao, setFRazao] = useState(pedido.clienteRazao||"");
+  const [fCnpj, setFCnpj] = useState(pedido.clienteCnpj||"");
+  const [fEmail, setFEmail] = useState(pedido.clienteEmail||"");
+  const [fCep, setFCep] = useState(pedido.clienteCep||"");
+  const [fLogradouro, setFLogradouro] = useState(pedido.clienteLogradouro||"");
+  const [fNumero, setFNumero] = useState(pedido.clienteNumero||"");
+  const [fBairro, setFBairro] = useState(pedido.clienteBairro||"");
+  const [fCidade, setFCidade] = useState(pedido.clienteCidade||"");
+  const [fUf, setFUf] = useState(pedido.clienteUf||"");
+  const [fIe, setFIe] = useState(pedido.clienteIe||"");
+  const [fPgto, setFPgto] = useState(pedido.formaPgto||"pix");
+  const [salvandoFiscal, setSalvandoFiscal] = useState(false);
+  const [buscandoCep, setBuscandoCep] = useState(false);
+
+  const buscarCep = async (cepRaw) => {
+    const cep = cepRaw.replace(/\D/g,'');
+    if(cep.length !== 8) return;
+    setBuscandoCep(true);
+    try {
+      const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+      const d = await r.json();
+      if(!d.erro) {
+        setFLogradouro(d.logradouro||"");
+        setFBairro(d.bairro||"");
+        setFCidade(d.localidade||"");
+        setFUf(d.uf||"");
+      }
+    } catch(e) { console.error("CEP não encontrado"); }
+    setBuscandoCep(false);
+  };
+
+  const [txtWhats, setTxtWhats] = useState("");
+  const [extraindo, setExtraindo] = useState(false);
+  const [qtd, setQtd] = useState("1");
+  const [refAtual, setRefAtual] = useState("");
+  // Transporte
+  const [comTransp, setComTransp] = useState(false);
+  const [listaTransp, setListaTransp] = useState(lerTransportadoras);
+  const [transp, setTransp] = useState({...TRANSPORTADORAS_PADRAO[0]});
+  const [escolhaTransp, setEscolhaTransp] = useState(TRANSPORTADORAS_PADRAO[0].cnpj);
+  const [modFrete, setModFrete] = useState("0");
+  const [volQtd, setVolQtd] = useState("1");
+  const [volEspecie, setVolEspecie] = useState("");
+  const [volMarca, setVolMarca] = useState("");
+  const [volNum, setVolNum] = useState("");
+  const [pesoBruto, setPesoBruto] = useState("");
+  const [pesoLiquido, setPesoLiquido] = useState("");
+  const setT = (campo) => (v) => setTransp(t=>({...t,[campo]:v}));
+  const escolherTransp = (cnpjEscolhido) => {
+    setEscolhaTransp(cnpjEscolhido);
+    if(cnpjEscolhido==="nova") setTransp({...TRANSP_VAZIA});
+    else { const t = listaTransp.find(x=>x.cnpj===cnpjEscolhido); if(t) setTransp({...t}); }
+  };
+
+  const consultar = async () => {
+    if(!refAtual) return;
+    setEmitindo(true);
+    try {
+      const resp = await fetch("/api/nfe?ref="+refAtual);
+      const data = await resp.json();
+      setStatusNfe(data.status||"");
+      if(data.caminho_danfe) setLinkNfe(data.caminho_danfe);
+      if(data.status==="erro_autorizacao") alert("Recusada pela SEFAZ:\n"+(data.mensagem_sefaz||JSON.stringify(data.erros||data)));
+    } catch(e){ alert("Erro: "+e.message); }
+    setEmitindo(false);
+  };
+
+  const extrairDadosWhats = async () => {
+    if(!txtWhats.trim()) return alert("Cole o texto do WhatsApp primeiro!");
+    setExtraindo(true);
+    try {
+      const resp = await fetch("/api/extrair", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ texto: txtWhats })
+      });
+      const parsed = await resp.json();
+      if(parsed.erro) throw new Error(parsed.erro);
+      if(parsed.razao)      setFRazao(parsed.razao);
+      if(parsed.cnpj)       setFCnpj(parsed.cnpj);
+      if(parsed.email)      setFEmail(parsed.email);
+      if(parsed.cep)        setFCep(parsed.cep);
+      if(parsed.logradouro) setFLogradouro(parsed.logradouro);
+      if(parsed.numero)     setFNumero(parsed.numero);
+      if(parsed.bairro)     setFBairro(parsed.bairro);
+      if(parsed.cidade)     setFCidade(parsed.cidade);
+      if(parsed.uf)         setFUf(parsed.uf);
+      if(parsed.ie)         setFIe(parsed.ie);
+      setTxtWhats("");
+    } catch(e) {
+      alert("Erro ao extrair dados. Preencha manualmente.");
+    }
+    setExtraindo(false);
+  };
+
+  const salvarFiscal = async () => {
+    setSalvandoFiscal(true);
+    const atualizado = {
+      ...pedido,
+      clienteRazao: fRazao, clienteCnpj: fCnpj, clienteEmail: fEmail,
+      clienteCep: fCep, clienteLogradouro: fLogradouro, clienteNumero: fNumero,
+      clienteBairro: fBairro, clienteCidade: fCidade, clienteUf: fUf,
+      clienteIe: fIe, formaPgto: fPgto,
+    };
+    await onAtualizar(atualizado);
+    setSalvandoFiscal(false);
+    setEditFiscal(false);
+  };
+
+  const totalPago = (pedido.entradas||[]).reduce((s,e)=>s+(e.valor||0),0);
+  const saldo = pedido.totalFinal - totalPago;
+  const sf = sfin(pedido);
+
+  const toBase64 = (file) => new Promise((res,rej)=>{
+    const r = new FileReader();
+    r.onload = () => res(r.result.split(",")[1]);
+    r.onerror = rej;
+    r.readAsDataURL(file);
+  });
+
+  const analisarComprovante = async (file) => {
+    if(!file) return;
+    setAnalisando(true);
+    try {
+      const b64 = await toBase64(file);
+      const resp = await fetch("/api/analisar",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({image:b64, mediaType:file.type, tipo:"pagamento"})
+      });
+      const parsed = await resp.json();
+      if(parsed.valor) setNovaEnt(String(parsed.valor));
+    } catch(e) { alert("Não consegui ler o valor. Digite manualmente."); }
+    setAnalisando(false);
+  };
+
+  const addPgto = () => {
+    const v = parseFloat(novaEnt);
+    if(!v||v<=0) return alert("Informe um valor válido!");
+    const entradas = [...(pedido.entradas||[]), {id:uid(),valor:v,data:hoje(),tipo:totalPago===0?"Entrada":"Parcela"}];
+    onAtualizar({...pedido, entradas});
+    setNovaEnt("");
+    setComprovante(null);
+  };
+
+  const analisarCompFrete = async (file) => {
+    if(!file) return;
+    setAnalisandoFrete(true);
+    try {
+      const b64 = await toBase64(file);
+      const resp = await fetch("/api/analisar",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({image:b64, mediaType:file.type, tipo:"frete"})
+      });
+      const parsed = await resp.json();
+      if(parsed.rastreio) setRastreio(parsed.rastreio);
+      if(parsed.valor) {
+        const comMargem = (parsed.valor * 1.25).toFixed(2);
+        setFrete(comMargem);
+        const txt2 = `CÓDIGO DE RASTREIO\n\n${parsed.rastreio||""}\n\nVALOR ENVIO ${fmt(parseFloat(comMargem))}`;
+        setTextoRastreio(txt2);
+      }
+    } catch(e) { alert("Não consegui ler o comprovante. Preencha manualmente."); }
+    setAnalisandoFrete(false);
+  };
+
+  const salvarEnvio = async () => {
+    const cod = (rastreio||"").replace(/\s/g,"").toUpperCase();
+    if(cod && !/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(cod) && !window.confirm(`"${cod}" não parece um código dos Correios (ex: AA123456789BR).\n\nSalvar assim mesmo?`)) return;
+    const mudou = cod !== (pedido.rastreio||"");
+    const novo = {...pedido, statusEnvio:statusEnv, rastreio:cod, frete:parseFloat(frete)||0};
+    if(mudou){ Object.assign(novo,{rastreioEventos:[],rastreioEtapa:"",rastreioAtualizado:"",_novoRastreio:true}); }
+    setRastreio(cod);
+    setEditEnvio(false);
+    await onAtualizar(novo);
+    if(mudou) delete novo._novoRastreio;
+  };
+
+  const copiarTexto = () => {
+    navigator.clipboard.writeText(textoRastreio).then(()=>{
+      setCopiado(true);
+      setTimeout(()=>setCopiado(false),2000);
+    });
+  };
+
+  const gerarTexto = () => {
+    if(!rastreio) return alert("Informe o código de rastreio!");
+    const txt = `CÓDIGO DE RASTREIO\n\n${rastreio}\n\nVALOR ENVIO ${fmt(parseFloat(frete)||0)}`;
+    setTextoRastreio(txt);
+  };
+
+  useEffect(() => {
+    setFRazao(pedido.clienteRazao||"");
+    setFCnpj(pedido.clienteCnpj||"");
+    setFEmail(pedido.clienteEmail||"");
+    setFCep(pedido.clienteCep||"");
+    setFLogradouro(pedido.clienteLogradouro||"");
+    setFNumero(pedido.clienteNumero||"");
+    setFBairro(pedido.clienteBairro||"");
+    setFCidade(pedido.clienteCidade||"");
+    setFUf(pedido.clienteUf||"");
+    setFIe(pedido.clienteIe||"");
+    setFPgto(pedido.formaPgto||"pix");
+  }, [pedido.id, pedido.clienteCnpj, pedido.clienteRazao]);
+
+  const temDadosFiscais = !!(pedido.clienteCnpj && pedido.clienteRazao);
+
+  return (
+    <div style={{background:S.bg,minHeight:"100vh",paddingBottom:40}}>
+      <div style={{background:S.card,padding:"14px 18px",display:"flex",alignItems:"center",gap:12,position:"sticky",top:0,zIndex:10}}>
+        <button onClick={onVoltar} style={{background:"none",border:"none",color:S.sub,fontSize:22,cursor:"pointer",padding:4}}>←</button>
+        <div style={{flex:1}}>
+          <div style={{fontSize:17,fontWeight:700,color:S.txt}}>{pedido.cliente}</div>
+          <div style={{fontSize:12,color:S.dim}}>Tel: {pedido.telefone} · {fmtD(pedido.dataPedido)} · {pedido.vendedor}</div>
+        </div>
+        <button onClick={onEditar} style={{background:"#2D3748",border:"none",color:S.txt,borderRadius:10,padding:"7px 14px",fontSize:13,fontWeight:700,cursor:"pointer"}}>✏️ Editar</button>
+        {usuario?.role==="admin"&&<button onClick={()=>onDeletar(pedido.id)} style={{background:"#EF444422",border:"none",color:"#EF4444",borderRadius:10,padding:"7px 14px",fontSize:13,fontWeight:700,cursor:"pointer",marginLeft:6}}>🗑️</button>}
+      </div>
+
+      <div style={{padding:16}}>
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Kits</div>
+          {pedido.kits.map((k,i)=>(
+            <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:i<pedido.kits.length-1?"1px solid "+S.borda:"none"}}>
+              {/* ── LABEL CORRETO: Automação Avulso para tam:7 ── */}
+              <span style={{color:S.txt,fontWeight:600}}>
+                {KIT_LABEL(k.tam)}
+                <span style={{color:S.dim,fontWeight:400}}> · {k.volt} · x{k.qtd}</span>
+              </span>
+              <span style={{color:S.verde,fontWeight:700}}>{fmt((PRECOS_KIT[k.tam]||0)*k.qtd)}</span>
+            </div>
+          ))}
+          {pedido.obs&&<div style={{marginTop:14,background:"#F59E0B22",border:"2px solid #F59E0B",borderRadius:12,padding:"12px 14px",display:"flex",gap:10,alignItems:"flex-start"}}><span style={{fontSize:20}}>⚠️</span><div><div style={{fontSize:11,fontWeight:700,color:"#F59E0B",textTransform:"uppercase",letterSpacing:1,marginBottom:4}}>Observações importantes</div><div style={{fontSize:14,color:S.txt,fontWeight:600,lineHeight:1.5}}>{pedido.obs}</div></div></div>}
+        </Card>
+
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Financeiro</div>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:6,fontSize:14,color:S.sub}}><span>Subtotal</span><span>{fmt(pedido.subtotal)}</span></div>
+          {pedido.desconto>0&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:6,fontSize:14,color:"#EF4444"}}><span>Desconto ({pedido.desconto}%)</span><span>-{fmt(pedido.descVal)}</span></div>}
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:15,fontWeight:700,color:S.txt,borderTop:"1px solid "+S.borda,paddingTop:8,marginTop:4,marginBottom:16}}>
+            <span>Total do kit</span><span>{fmt(pedido.totalFinal)}</span>
+          </div>
+
+          <div style={{fontSize:13,color:S.sub,marginBottom:8,fontWeight:600}}>Pagamentos recebidos:</div>
+          {(pedido.entradas||[]).length===0&&<div style={{fontSize:13,color:S.dim,fontStyle:"italic",marginBottom:12}}>Nenhum pagamento ainda</div>}
+          {(pedido.entradas||[]).map((e,i)=>(
+            <div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:14,padding:"7px 0",borderBottom:"1px solid "+S.borda}}>
+              <span style={{color:S.sub}}>{e.tipo} · {fmtD(e.data)}</span>
+              <span style={{color:"#10B981",fontWeight:700}}>{fmt(e.valor)}</span>
+            </div>
+          ))}
+
+          <div style={{background:S.card2,borderRadius:12,padding:14,border:"1px solid "+S.borda,marginTop:14}}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:6,fontSize:14}}>
+              <span style={{color:S.sub}}>Total pago</span>
+              <span style={{color:"#10B981",fontWeight:700}}>{fmt(totalPago)}</span>
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:15,fontWeight:800}}>
+              <span style={{color:S.sub}}>Saldo restante</span>
+              <span style={{color:saldo>0?"#F59E0B":"#10B981"}}>{fmt(saldo)}</span>
+            </div>
+          </div>
+
+          <div style={{marginTop:16,background:S.card2,borderRadius:12,padding:14,border:"1px solid "+S.borda}}>
+            <div style={{fontSize:13,color:S.sub,marginBottom:10,fontWeight:700}}>📎 Registrar pagamento</div>
+            <label style={{display:"block",background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer",marginBottom:10}}>
+              <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
+                const f=e.target.files[0];
+                if(f){setComprovante(f);analisarComprovante(f);}
+              }}/>
+              {analisando?(<div style={{color:S.verde,fontSize:13}}>⏳ Lendo comprovante...</div>
+              ):comprovante?(<div style={{color:S.verde,fontSize:13}}>✅ {comprovante.name}<br/><span style={{color:S.dim,fontSize:11}}>Toque para trocar</span></div>
+              ):(<div style={{color:S.verde,fontSize:13}}>📷 Subir comprovante de pagamento<br/><span style={{color:S.dim,fontSize:11}}>A IA lê o valor automaticamente</span></div>)}
+            </label>
+            <div style={{display:"flex",gap:10,marginBottom:10}}>
+              <input value={novaEnt} onChange={e=>setNovaEnt(e.target.value)} type="number" placeholder="Valor recebido (R$)"
+                style={{flex:1,background:S.bg,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,outline:"none"}}/>
+            </div>
+            <Btn onClick={addPgto} v="primary" full>✓ Confirmar pagamento</Btn>
+          </div>
+
+          <div style={{marginTop:14,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span style={{fontSize:14,color:S.sub}}>Status financeiro:</span>
+            <Badge label={STATUS_FIN[sf].label} cor={STATUS_FIN[sf].cor}/>
+          </div>
+        </Card>
+
+        <Card>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,textTransform:"uppercase",letterSpacing:1}}>Envio</div>
+            <Btn onClick={()=>setEditEnvio(!editEnvio)} v="ghost" sz="sm">{editEnvio?"Cancelar":"Editar"}</Btn>
+          </div>
+          {editEnvio?(
+            <>
+              <Sel label="Status" value={statusEnv} onChange={setStatusEnv}
+                opts={Object.entries(STATUS_ENV).map(([v,l])=>({v,l:l.label}))}/>
+              <div style={{marginBottom:13}}>
+                <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>Comprovante de frete</div>
+                <label style={{display:"block",background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer"}}>
+                  <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
+                    const f=e.target.files[0];
+                    if(f){setCompFrete(f);analisarCompFrete(f);}
+                  }}/>
+                  {analisandoFrete?(<div style={{color:S.verde,fontSize:13}}>⏳ Lendo código e valor...</div>
+                  ):compFrete?(<div style={{color:S.verde,fontSize:13}}>✅ {compFrete.name}<br/><span style={{color:S.dim,fontSize:11}}>Rastreio e valor preenchidos automaticamente</span></div>
+                  ):(<div style={{color:S.verde,fontSize:13}}>📷 Subir comprovante dos Correios<br/><span style={{color:S.dim,fontSize:11}}>A IA lê código e valor (+25% automático)</span></div>)}
+                </label>
+              </div>
+              <Campo label="Código de rastreio" value={rastreio} onChange={setRastreio} placeholder="AA123456789BR"/>
+              <Campo label="Valor frete cobrado (R$) — já com +25%" value={frete} onChange={v=>{setFrete(v);}} type="number" placeholder="0,00"/>
+              <Btn onClick={salvarEnvio} v="primary" full>Salvar envio</Btn>
+            </>
+          ):(
+            <>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}><span style={{color:S.sub}}>Status</span><Badge label={STATUS_ENV[pedido.statusEnvio||"aguardando"].label} cor={STATUS_ENV[pedido.statusEnvio||"aguardando"].cor}/></div>
+              {pedido.rastreio&&<div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}><span style={{color:S.sub}}>Rastreio</span><span style={{color:S.txt,fontWeight:600,display:"flex",alignItems:"center",gap:8}}>{pedido.rastreio}<button onClick={()=>{setRastreio(pedido.rastreio||"");setEditEnvio(true);}} title="Alterar código de rastreio" style={{background:"none",border:"none",cursor:"pointer",fontSize:14,padding:0}}>✏️</button></span></div>}
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}><span style={{color:S.sub}}>Frete cobrado</span><span style={{color:S.txt}}>{fmt(pedido.frete||0)}</span></div>
+              {pedido.dataEnvio&&<div style={{display:"flex",justifyContent:"space-between",fontSize:14}}><span style={{color:S.sub}}>Prev. envio</span><span style={{color:S.txt}}>{fmtD(pedido.dataEnvio)}</span></div>}
+              {pedido.rastreio&&<RastreioTimeline key={pedido.rastreio} pedido={pedido} onAtualizar={onAtualizar}/>}
+            </>
+          )}
+        </Card>
+
+        {(textoRastreio||(pedido.rastreio&&pedido.frete>0))&&(
+          <Card>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>📤 Mensagem para o cliente</div>
+            <div style={{background:S.card2,borderRadius:12,padding:16,border:"1px solid "+S.borda,marginBottom:12}}>
+              <pre style={{color:S.txt,fontSize:14,fontFamily:"monospace",margin:0,whiteSpace:"pre-wrap",lineHeight:1.8}}>
+                {textoRastreio||`CÓDIGO DE RASTREIO\n\n${pedido.rastreio}\n\nVALOR ENVIO ${fmt(pedido.frete||0)}`}
+              </pre>
+            </div>
+            <Btn onClick={copiarTexto} v={copiado?"secondary":"primary"} full>
+              {copiado?"✅ Copiado!":"📋 Copiar mensagem"}
+            </Btn>
+            {!textoRastreio&&pedido.rastreio&&(
+              <div style={{marginTop:8}}>
+                <Btn onClick={gerarTexto} v="ghost" full>🔄 Gerar mensagem</Btn>
+              </div>
+            )}
+          </Card>
+        )}
+
+        {(pedido.statusEnvio==="enviado"||pedido.statusEnvio==="entregue")&&(pedido.frete||0)>0&&(
+          <Card style={{border:"2px solid "+(pedido.fretePago?"#10B981":"#F59E0B")}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{fontSize:12,fontWeight:700,color:pedido.fretePago?"#10B981":"#F59E0B",textTransform:"uppercase",letterSpacing:1,marginBottom:4}}>
+                  🚚 Pagamento do Frete
+                </div>
+                <div style={{fontSize:18,fontWeight:800,color:S.txt}}>{fmt(pedido.frete||0)}</div>
+                <div style={{fontSize:12,color:S.dim,marginTop:2}}>
+                  {pedido.fretePago ? "✅ Frete recebido" : "⏳ Aguardando pagamento do frete"}
+                </div>
+              </div>
+              <button onClick={()=>onAtualizar({...pedido, fretePago:!pedido.fretePago})}
+                style={{
+                  background:pedido.fretePago?"#10B98122":"#F59E0B22",
+                  color:pedido.fretePago?"#10B981":"#F59E0B",
+                  border:"2px solid "+(pedido.fretePago?"#10B981":"#F59E0B"),
+                  borderRadius:12,padding:"10px 16px",fontSize:13,fontWeight:700,cursor:"pointer",
+                }}>
+                {pedido.fretePago?"↩ Desfazer":"✓ Confirmar"}
+              </button>
+            </div>
+          </Card>
+        )}
+
+        <Card>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:editFiscal?16:0}}>
+            <div style={{display:"flex",alignItems:"center",gap:8}}>
+              <div style={{fontSize:12,fontWeight:700,color:S.verde,textTransform:"uppercase",letterSpacing:1}}>🧾 Dados Fiscais (NF-e)</div>
+              {!editFiscal && (
+                <span style={{
+                  background: temDadosFiscais ? "#10B98122" : "#EF444422",
+                  color: temDadosFiscais ? "#10B981" : "#EF4444",
+                  fontSize:11, fontWeight:700, padding:"2px 8px", borderRadius:10,
+                }}>
+                  {temDadosFiscais ? "✓ Preenchido" : "⚠ Vazio"}
+                </span>
+              )}
+            </div>
+            <Btn onClick={()=>setEditFiscal(!editFiscal)} v="ghost" sz="sm">
+              {editFiscal ? "Cancelar" : temDadosFiscais ? "Editar" : "Preencher"}
+            </Btn>
+          </div>
+
+          {!editFiscal && temDadosFiscais && (
+            <div style={{display:"flex",flexDirection:"column",gap:8}}>
+              {[
+                {l:"Razão Social", v: pedido.clienteRazao},
+                {l:"CPF / CNPJ", v: pedido.clienteCnpj},
+                {l:"Email", v: pedido.clienteEmail},
+                {l:"Endereço", v: [pedido.clienteLogradouro, pedido.clienteNumero, pedido.clienteBairro].filter(Boolean).join(", ")},
+                {l:"Cidade / UF", v: [pedido.clienteCidade, pedido.clienteUf].filter(Boolean).join(" — ")},
+                {l:"CEP", v: pedido.clienteCep},
+                {l:"IE", v: pedido.clienteIe || "Não informada"},
+                {l:"Forma de pgto", v: pedido.formaPgto?.toUpperCase()},
+              ].filter(x=>x.v).map((x,i)=>(
+                <div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:13,padding:"5px 0",borderBottom:"1px solid "+S.borda}}>
+                  <span style={{color:S.dim}}>{x.l}</span>
+                  <span style={{color:S.txt,fontWeight:500,textAlign:"right",maxWidth:"60%"}}>{x.v}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {!editFiscal && !temDadosFiscais && (
+            <div style={{background:"#EF444411",border:"1px dashed #EF4444",borderRadius:10,padding:14,textAlign:"center",marginTop:8}}>
+              <div style={{fontSize:13,color:"#EF4444",fontWeight:600,marginBottom:4}}>Dados fiscais não preenchidos</div>
+              <div style={{fontSize:12,color:S.dim}}>Clique em "Preencher" para adicionar os dados do cliente e habilitar a emissão da NF-e</div>
+            </div>
+          )}
+
+          {editFiscal && (
+            <>
+              <div style={{background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:12,padding:14,marginBottom:14}}>
+                <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>📋 Colar dados do WhatsApp</div>
+                <textarea
+                  value={txtWhats}
+                  onChange={e=>setTxtWhats(e.target.value)}
+                  placeholder={"Cole aqui o texto com os dados do cliente enviado pelo WhatsApp...\nEx: Razão Social: Ama Food Ltda\nCNPJ: 66.020.703/0001-90\nEndereço: Rua dos Aimorés..."}
+                  style={{width:"100%",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:13,minHeight:90,boxSizing:"border-box",outline:"none",resize:"vertical",marginBottom:10}}
+                />
+                <Btn onClick={extrairDadosWhats} v="primary" full disabled={extraindo}>
+                  {extraindo ? "⏳ Extraindo dados..." : "✨ Preencher automaticamente"}
+                </Btn>
+                <div style={{fontSize:11,color:S.dim,marginTop:8,textAlign:"center"}}>A IA identifica todos os campos automaticamente</div>
+              </div>
+              <div style={{fontSize:12,color:S.sub,marginBottom:10,textAlign:"center"}}>— ou preencha manualmente —</div>
+              <Campo label="Razão Social / Nome completo" value={fRazao} onChange={setFRazao} placeholder="Nome ou Razão Social"/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <Campo label="CPF ou CNPJ (só números)" value={fCnpj} onChange={setFCnpj} placeholder="00000000000"/>
+                <Campo label="IE (se tiver)" value={fIe} onChange={setFIe} placeholder="Opcional"/>
+              </div>
+              <Campo label="Email" value={fEmail} onChange={setFEmail} placeholder="email@cliente.com" type="email"/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <div style={{marginBottom:13}}>
+                  <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>CEP</div>
+                  <div style={{display:"flex",gap:8}}>
+                    <input value={fCep||""} onChange={e=>{setFCep(e.target.value);buscarCep(e.target.value);}} placeholder="00000-000"
+                      style={{flex:1,background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,outline:"none"}}/>
+                    {buscandoCep&&<div style={{display:"flex",alignItems:"center",color:S.verde,fontSize:13,whiteSpace:"nowrap"}}>⏳ Buscando...</div>}
+                  </div>
+                </div>
+                <Campo label="Número" value={fNumero} onChange={setFNumero} placeholder="123"/>
+              </div>
+              <Campo label="Logradouro" value={fLogradouro} onChange={setFLogradouro} placeholder="Rua, Av..."/>
+              <Campo label="Bairro" value={fBairro} onChange={setFBairro} placeholder="Bairro"/>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                <Campo label="Cidade" value={fCidade} onChange={setFCidade} placeholder="Cidade"/>
+                <Campo label="UF" value={fUf} onChange={setFUf} placeholder="SC"/>
+              </div>
+              <Sel label="Forma de pagamento" value={fPgto} onChange={setFPgto}
+                opts={[{v:"pix",l:"PIX"},{v:"cartao",l:"Cartão"},{v:"boleto",l:"Boleto"}]}/>
+              <Btn onClick={salvarFiscal} v="primary" full disabled={salvandoFiscal}>
+                {salvandoFiscal ? "⏳ Salvando..." : "✓ Salvar Dados Fiscais"}
+              </Btn>
+            </>
+          )}
+        </Card>
+      </div>
+      <NfeEmissor pedido={pedido} onAtualizar={onAtualizar}/>
+    </div>
+  );
+}
+
+// ── HELPERS PRAZO ────────────────────────────────────────────────────────────
+const diasRestantes = (dataEnvio) => {
+  if(!dataEnvio) return null;
+  const hoje2 = new Date(); hoje2.setHours(0,0,0,0);
+  const env = new Date(dataEnvio+"T00:00:00"); env.setHours(0,0,0,0);
+  return Math.ceil((env-hoje2)/(1000*60*60*24));
+};
+
+const corPrazo = (dias) => {
+  if(dias === null) return S.dim;
+  if(dias <= 1) return "#EF4444";
+  if(dias <= 5) return "#F59E0B";
+  return "#10B981";
+};
+
+const labelPrazo = (dias) => {
+  if(dias === null) return "";
+  if(dias < 0) return `${Math.abs(dias)}d atrasado`;
+  if(dias === 0) return "Enviar hoje!";
+  if(dias === 1) return "Enviar amanhã!";
+  return `${dias}d para envio`;
+};
+
+// ── EMISSOR NF-e ──────────────────────────────────────────────────────────────
+function NfeEmissor({pedido, onAtualizar}) {
+  const [emitindo, setEmitindo] = useState(false);
+  const [statusNfe, setStatusNfe] = useState(pedido.statusNfe||"");
+  const [linkNfe, setLinkNfe] = useState(pedido.linkNfe||"");
+  const [nfeRef, setNfeRef] = useState(pedido.nfeRef||"");
+
+  const emitirNfe = async () => {
+    if(!pedido.clienteCnpj) return alert("Preencha os dados fiscais do cliente primeiro!");
+    if(!window.confirm("Confirma emissão da NF-e?")) return;
+    setEmitindo(true);
+    try {
+      const resp = await fetch("/api/nfe",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({pedido:{
+          id:pedido.id, kits:pedido.kits, totalFinal:pedido.totalFinal,
+          clienteRazao:pedido.clienteRazao,
+          clienteCnpj:pedido.clienteCnpj.replace(/\D/g,""),
+          clienteEmail:pedido.clienteEmail, clienteCep:pedido.clienteCep,
+          clienteLogradouro:pedido.clienteLogradouro, clienteNumero:pedido.clienteNumero,
+          clienteBairro:pedido.clienteBairro, clienteCidade:pedido.clienteCidade,
+          clienteUf:pedido.clienteUf||"SC", clienteIe:pedido.clienteIe,
+          formaPgto:pedido.formaPgto||"pix",
+        }})
+      });
+      const data = await resp.json();
+      if(resp.status===200||resp.status===201||resp.status===202) {
+        setStatusNfe(data.status||"emitida");
+        if(data.caminho_danfe) setLinkNfe(data.caminho_danfe);
+        if(data.ref) setNfeRef(data.ref);
+        onAtualizar({...pedido,statusNfe:data.status,linkNfe:data.caminho_danfe||"",nfeRef:data.ref||pedido.nfeRef||""});
+        const msgStatus = data.status === "processando_autorizacao" ? "✅ NF-e enviada à SEFAZ!\n\nAguarde alguns segundos e clique em 🔄 para consultar o status." : "✅ NF-e enviada! Status: "+(data.status||"processando");
+        alert(msgStatus);
+      } else {
+        const detErros = data.erros && data.erros.length > 0 ? "\n\nDetalhes:\n" + data.erros.map(e => "• " + (e.codigo||"") + ": " + (e.mensagem||JSON.stringify(e))).join("\n") : "";
+        alert("Erro: "+(data.mensagem||data.erro||JSON.stringify(data))+detErros);
+      }
+    } catch(e){ alert("Erro: "+e.message); }
+    setEmitindo(false);
+  };
+
+  const consultarNfe = async () => {
+    setEmitindo(true);
+    try {
+      const refConsulta = nfeRef || pedido.nfeRef || ("prod_"+pedido.id);
+      const resp = await fetch("/api/nfe?ref="+refConsulta);
+      const data = await resp.json();
+      setStatusNfe(data.status||"");
+      if(data.caminho_danfe) setLinkNfe(data.caminho_danfe);
+      onAtualizar({...pedido,statusNfe:data.status,linkNfe:data.caminho_danfe||pedido.linkNfe,nfeRef:nfeRef||pedido.nfeRef||""});
+    } catch(e){ alert("Erro: "+e.message); }
+    setEmitindo(false);
+  };
+
+  // ── Cancelar NF-e (SEFAZ aceita até 24 h depois da autorização) ──
+  const cancelarNfe = async () => {
+    const ref = nfeRef || pedido.nfeRef;
+    if(!ref) return alert("Esta nota não tem referência salva. Consulte o status primeiro.");
+    const just = window.prompt("Motivo do cancelamento (mínimo 15 letras).\nEx.: Cliente desistiu da compra antes do envio");
+    if(just===null) return;
+    if(just.trim().length<15) return alert("O motivo precisa ter pelo menos 15 caracteres.");
+    if(!window.confirm("Cancelar esta NF-e na SEFAZ?\n\nIsso não pode ser desfeito.")) return;
+    setEmitindo(true);
+    try {
+      const resp = await fetch("/api/nfe",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({ref,justificativa:just.trim()})});
+      const data = await resp.json();
+      if(resp.ok && data.status==="cancelado"){
+        setStatusNfe("cancelado");
+        onAtualizar({...pedido,statusNfe:"cancelado",nfeRef:ref});
+        alert("✅ NF-e cancelada na SEFAZ.");
+      } else {
+        const msg = data.mensagem_sefaz || data.mensagem || JSON.stringify(data);
+        alert("Não foi possível cancelar: "+msg+"\n\nSe já passaram 24 horas da emissão, use a NF de devolução.");
+      }
+    } catch(e){ alert("Erro: "+e.message); }
+    setEmitindo(false);
+  };
+
+  // ── NF de devolução (entrada, referenciando a nota original) ──
+  const refDev = "dev_"+pedido.id;
+  const [statusDev, setStatusDev] = useState("");
+  const [linkDev, setLinkDev] = useState("");
+
+  const consultarDev = async (silencioso) => {
+    try {
+      const resp = await fetch("/api/nfe?ref="+refDev);
+      if(resp.status===404) return;
+      const data = await resp.json();
+      if(data.status){ setStatusDev(data.status); if(data.caminho_danfe) setLinkDev(data.caminho_danfe); }
+      if(!silencioso && data.status==="erro_autorizacao") alert("A devolução foi recusada pela SEFAZ:\n"+(data.mensagem_sefaz||JSON.stringify(data.erros||data)));
+    } catch(e){ if(!silencioso) alert("Erro: "+e.message); }
+  };
+  useEffect(()=>{ if(pedido.statusNfe==="autorizado") consultarDev(true); /* eslint-disable-next-line */ },[]);
+
+  const emitirDevolucao = async () => {
+    const ref = nfeRef || pedido.nfeRef;
+    if(!ref) return alert("Esta nota não tem referência salva. Consulte o status primeiro.");
+    if(!window.confirm("Emitir NF-e de DEVOLUÇÃO desta venda?\n\nUse quando o cliente devolveu o produto e já passou o prazo de cancelamento.\nA nota volta todos os itens da venda original e tem VALOR FISCAL.")) return;
+    setEmitindo(true);
+    try {
+      const resp = await fetch("/api/nfe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+        acao:"devolucao", ref, refDevolucao:refDev,
+        pedido:{
+          id:pedido.id, kits:pedido.kits, totalFinal:pedido.totalFinal,
+          clienteRazao:pedido.clienteRazao, clienteCnpj:(pedido.clienteCnpj||"").replace(/\D/g,""),
+          clienteEmail:pedido.clienteEmail, clienteCep:pedido.clienteCep,
+          clienteLogradouro:pedido.clienteLogradouro, clienteNumero:pedido.clienteNumero,
+          clienteBairro:pedido.clienteBairro, clienteCidade:pedido.clienteCidade,
+          clienteUf:pedido.clienteUf||"SC", clienteIe:pedido.clienteIe, formaPgto:pedido.formaPgto||"pix",
+        }
+      })});
+      const data = await resp.json();
+      if(resp.ok){
+        setStatusDev(data.status||"processando_autorizacao");
+        alert("✅ Devolução enviada à SEFAZ!\n\nAguarde alguns segundos e clique em 🔄 na devolução para ver o status.");
+      } else {
+        const det = data.erros && data.erros.length ? "\n\n"+data.erros.map(e=>"• "+(e.codigo||"")+": "+(e.mensagem||JSON.stringify(e))).join("\n") : "";
+        alert("Erro: "+(data.mensagem||data.erro||JSON.stringify(data))+det);
+      }
+    } catch(e){ alert("Erro: "+e.message); }
+    setEmitindo(false);
+  };
+
+  // Limpa a nota do pedido (para nota recusada ou cancelada) e libera emitir de novo
+  const removerNfe = () => {
+    if(!window.confirm("Remover esta nota do pedido?\n\nIsso só limpa o registro aqui no sistema, não mexe na SEFAZ.")) return;
+    setStatusNfe(""); setLinkNfe(""); setNfeRef("");
+    onAtualizar({...pedido,statusNfe:"",linkNfe:"",nfeRef:""});
+  };
+
+  const autorizada = statusNfe==="autorizado";
+  const emAndamento = statusNfe==="processando_autorizacao";
+  const podeEmitir = !autorizada && !emAndamento;
+  const devAtiva = statusDev==="autorizado"||statusDev==="processando_autorizacao";
+  const corStatus = {autorizado:"#00C896",cancelado:"#F87171",erro_autorizacao:"#F87171",processando_autorizacao:"#FBBF24"};
+  const nomeStatus = {autorizado:"Autorizada",cancelado:"Cancelada",erro_autorizacao:"Recusada pela SEFAZ",processando_autorizacao:"Processando..."};
+  const btn = (bg,cor)=>({background:bg,color:cor,border:"none",borderRadius:12,padding:"11px 14px",fontWeight:700,fontSize:13,cursor:emitindo?"not-allowed":"pointer",opacity:emitindo?0.7:1});
+
+  return (
+    <div style={{padding:"0 16px 16px"}}>
+      <div style={{background:"#1E2530",borderRadius:16,padding:18,border:"1px solid #2D3748"}}>
+        <div style={{fontSize:12,fontWeight:700,color:"#00C896",marginBottom:14,textTransform:"uppercase",letterSpacing:1}}>🧾 Nota Fiscal</div>
+        {statusNfe&&(
+          <div style={{background:(corStatus[statusNfe]||"#00C896")+"11",border:"1px solid "+(corStatus[statusNfe]||"#00C896"),borderRadius:10,padding:12,marginBottom:14}}>
+            <div style={{fontSize:13,color:"#9CA3AF",marginBottom:4}}>Status:</div>
+            <div style={{fontSize:14,fontWeight:700,color:corStatus[statusNfe]||"#00C896"}}>{nomeStatus[statusNfe]||statusNfe}</div>
+            {linkNfe&&<a href={linkNfe} target="_blank" rel="noreferrer" style={{fontSize:13,color:"#3B82F6",display:"block",marginTop:8}}>📄 Ver DANFE</a>}
+          </div>
+        )}
+        <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+          {podeEmitir&&<button onClick={emitirNfe} disabled={emitindo} style={{...btn("#00C896","#0D1117"),flex:1,padding:"12px 0",fontSize:14}}>{emitindo?"⏳ Aguarde...":"🧾 Emitir NF-e"}</button>}
+          {statusNfe&&<button onClick={consultarNfe} disabled={emitindo} style={btn("#2D3748","#F1F5F9")}>🔄</button>}
+        </div>
+        {autorizada&&(
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",marginTop:10}}>
+            <button onClick={cancelarNfe} disabled={emitindo} style={{...btn("#7F1D1D","#FECACA"),flex:1}}>❌ Cancelar NF-e</button>
+            {!devAtiva&&<button onClick={emitirDevolucao} disabled={emitindo} style={{...btn("#1E3A8A","#BFDBFE"),flex:1}}>↩️ NF de devolução</button>}
+          </div>
+        )}
+        {autorizada&&<div style={{fontSize:11,color:"#6B7280",marginTop:8}}>Cancelar: até 24 h depois da emissão. Depois disso, use a NF de devolução.</div>}
+        {(statusNfe==="erro_autorizacao"||statusNfe==="cancelado")&&(
+          <button onClick={removerNfe} disabled={emitindo} style={{...btn("transparent","#9CA3AF"),border:"1px solid #374151",width:"100%",marginTop:10}}>🗑️ Remover nota do pedido</button>
+        )}
+        {statusDev&&(
+          <div style={{background:"#1E3A8A22",border:"1px solid #3B82F6",borderRadius:10,padding:12,marginTop:14}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{fontSize:13,color:"#9CA3AF",marginBottom:4}}>↩️ NF de devolução:</div>
+                <div style={{fontSize:14,fontWeight:700,color:corStatus[statusDev]||"#BFDBFE"}}>{nomeStatus[statusDev]||statusDev}</div>
+              </div>
+              <button onClick={()=>consultarDev(false)} disabled={emitindo} style={btn("#2D3748","#F1F5F9")}>🔄</button>
+            </div>
+            {linkDev&&<a href={linkDev} target="_blank" rel="noreferrer" style={{fontSize:13,color:"#3B82F6",display:"block",marginTop:8}}>📄 Ver DANFE da devolução</a>}
+            {statusDev==="erro_autorizacao"&&<button onClick={emitirDevolucao} disabled={emitindo} style={{...btn("#1E3A8A","#BFDBFE"),width:"100%",marginTop:10}}>↩️ Tentar devolução de novo</button>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── RASTREIO (linha do tempo dos Correios) ───────────────────────────────────
+const ETAPA_RASTREIO = {
+  postado:{l:"Postado",c:"#60A5FA",i:"📦"}, transito:{l:"Em trânsito",c:"#FBBF24",i:"🚚"},
+  saiu_entrega:{l:"Saiu para entrega",c:"#F59E0B",i:"🛵"}, retirada:{l:"Aguardando retirada",c:"#F472B6",i:"📬"},
+  entregue:{l:"Entregue",c:"#00C896",i:"✅"}, problema:{l:"Problema na entrega",c:"#F87171",i:"⚠️"},
+};
+function RastreioTimeline({pedido, onAtualizar}) {
+  const [eventos, setEventos] = useState(pedido.rastreioEventos||[]);
+  const [etapa, setEtapa] = useState(pedido.rastreioEtapa||"");
+  const [quando, setQuando] = useState(pedido.rastreioAtualizado||"");
+  const [carregando, setCarregando] = useState(false);
+  const [aberto, setAberto] = useState(false);
+  // Código novo (sem histórico): busca nos Correios sozinho
+  useEffect(()=>{ if(pedido.rastreio && !(pedido.rastreioEventos||[]).length && !pedido.rastreioAtualizado) setTimeout(()=>atualizar(true),2500); // eslint-disable-next-line
+  },[]);
+  const atualizar = async (silencioso) => {
+    setCarregando(true);
+    try {
+      const r = await fetch("/api/rastreio?id="+encodeURIComponent(pedido.id));
+      const d = await r.json();
+      if(!r.ok) throw new Error(d.mensagem||r.status);
+      setEventos(d.rastreio_eventos||[]); setEtapa(d.rastreio_etapa||""); setQuando(new Date().toISOString());
+      if(d.status_envio && d.status_envio!==pedido.statusEnvio) onAtualizar({...pedido,statusEnvio:d.status_envio});
+    } catch(e){ if(silencioso!==true) alert("Não consegui consultar os Correios: "+e.message); }
+    setCarregando(false);
+  };
+  const lista = [...eventos].reverse();
+  const et = ETAPA_RASTREIO[etapa];
+  return (
+    <div style={{marginTop:14,borderTop:"1px solid "+S.borda,paddingTop:12}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
+        <div>
+          <div style={{fontSize:12,color:S.sub,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>Rastreio Correios</div>
+          {et?<div style={{fontSize:14,fontWeight:700,color:et.c,marginTop:2}}>{et.i} {et.l}</div>
+            :<div style={{fontSize:13,color:S.dim,marginTop:2}}>Ainda não consultado</div>}
+          {quando&&<div style={{fontSize:11,color:S.dim}}>Atualizado {new Date(quando).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</div>}
+        </div>
+        <button onClick={atualizar} disabled={carregando} style={{background:S.card2,color:S.txt,border:"1px solid "+S.borda,borderRadius:10,padding:"8px 12px",fontSize:13,fontWeight:700,cursor:"pointer"}}>{carregando?"⏳":"🔄 Atualizar"}</button>
+      </div>
+      {lista.length>0&&(
+        <div style={{marginTop:10}}>
+          {(aberto?lista:lista.slice(0,3)).map((e,i)=>(
+            <div key={i} style={{display:"flex",gap:10,padding:"6px 0",borderLeft:"2px solid "+(i===0?(et?et.c:S.verde):S.borda),paddingLeft:10,marginLeft:4}}>
+              <div style={{flex:1}}>
+                <div style={{fontSize:13,color:i===0?S.txt:S.sub,fontWeight:i===0?700:400}}>{e.descricao}</div>
+                {e.detalhe&&<div style={{fontSize:12,color:S.dim}}>{e.detalhe}</div>}
+                <div style={{fontSize:11,color:S.dim}}>{e.data?new Date(e.data).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):""}{e.cidade?` · ${e.cidade}/${e.uf}`:""}</div>
+              </div>
+            </div>
+          ))}
+          {lista.length>3&&<button onClick={()=>setAberto(!aberto)} style={{background:"none",border:"none",color:"#3B82F6",fontSize:12,cursor:"pointer",padding:"4px 0"}}>{aberto?"Ver menos":`Ver todas as ${lista.length} etapas`}</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── LISTA PEDIDOS ─────────────────────────────────────────────────────────────
+function ListaPedidos({pedidos, usuario, onSelecionar}) {
+  const [busca, setBusca] = useState("");
+  const [filtro, setFiltro] = useState("producao");
+
+  const base = pedidos
+    .filter(p=> p.cliente.toLowerCase().includes(busca.toLowerCase())||p.telefone.includes(busca));
+
+  const lista = base.filter(p=>{
+    if(filtro==="producao") return (p.statusEnvio||"aguardando")==="aguardando";
+    if(filtro==="enviados") return p.statusEnvio==="enviado"||p.statusEnvio==="entregue";
+    if(filtro==="pendentes") return sfin(p)==="pendente"||sfin(p)==="parcial";
+    return true;
+  }).sort((a,b)=>{
+    if(filtro==="producao") {
+      const da = diasRestantes(a.dataEnvio)||999;
+      const db = diasRestantes(b.dataEnvio)||999;
+      return da-db;
+    }
+    return new Date(b.criadoEm)-new Date(a.criadoEm);
+  });
+
+  const totalProducao = base.filter(p=>(p.statusEnvio||"aguardando")==="aguardando").length;
+  const totalPendentes = base.filter(p=>sfin(p)==="pendente"||sfin(p)==="parcial").length;
+
+  const filtros = [
+    {v:"producao",l:"🔧 Em Produção", badge: totalProducao},
+    {v:"enviados",l:"🚚 Enviados"},
+    {v:"pendentes",l:"⚠️ Pendentes", badge: totalPendentes},
+    {v:"todos",l:"📋 Todos"},
+  ];
+
+  return (
+    <div>
+      <div style={{padding:"0 16px 12px"}}>
+        <input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Buscar cliente ou telefone..."
+          style={{width:"100%",background:S.card,border:"none",borderRadius:12,padding:"12px 16px",color:S.txt,fontSize:14,boxSizing:"border-box",outline:"none"}}/>
+      </div>
+
+      <div style={{display:"flex",gap:8,padding:"0 16px 14px",overflowX:"auto",scrollbarWidth:"none"}}>
+        {filtros.map(f=>(
+          <button key={f.v} onClick={()=>setFiltro(f.v)} style={{
+            background:filtro===f.v?S.verde:S.card, color:filtro===f.v?"#0D1117":S.sub,
+            border:"none",borderRadius:20,padding:"7px 14px",fontSize:12,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0,
+            display:"flex",alignItems:"center",gap:5,
+          }}>
+            {f.l}
+            {f.badge>0 && <span style={{background:filtro===f.v?"#0D111788":"#EF444422",color:filtro===f.v?"#0D1117":"#EF4444",borderRadius:10,padding:"1px 6px",fontSize:11}}>{f.badge}</span>}
+          </button>
+        ))}
+      </div>
+
+      {lista.length===0&&(
+        <div style={{textAlign:"center",padding:50,color:S.dim}}>
+          <div style={{fontSize:44,marginBottom:12}}>📦</div>
+          <div style={{fontWeight:600}}>Nenhum pedido encontrado</div>
+          <div style={{fontSize:13,marginTop:6}}>Clique em "+ Novo" para adicionar</div>
+        </div>
+      )}
+
+      <div style={{padding:"0 16px"}}>
+        {lista.map(p=>{
+          const sf2 = sfin(p);
+          const totalPago = (p.entradas||[]).reduce((s,e)=>s+(e.valor||0),0);
+          const dias = diasRestantes(p.dataEnvio);
+          const cor = filtro==="producao" ? corPrazo(dias) : STATUS_FIN[sf2].cor;
+          const pgtoFaltando = (sfin(p)==="pendente"||sfin(p)==="parcial") && (p.statusEnvio==="enviado"||p.statusEnvio==="entregue");
+          return (
+            <div key={p.id} onClick={()=>onSelecionar(p)}
+              style={{background:S.card,borderRadius:16,padding:16,marginBottom:12,cursor:"pointer",borderLeft:`4px solid ${cor}`}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:6}}>
+                <div style={{fontSize:16,fontWeight:700,color:S.txt}}>{p.cliente}</div>
+                {filtro==="producao" && dias!==null ? (
+                  <span style={{background:corPrazo(dias)+"22",color:corPrazo(dias),padding:"4px 10px",borderRadius:20,fontSize:12,fontWeight:700}}>
+                    {labelPrazo(dias)}
+                  </span>
+                ) : (
+                  <Badge label={STATUS_FIN[sf2].label} cor={STATUS_FIN[sf2].cor}/>
+                )}
+              </div>
+              {/* ── LABEL CORRETO NA LISTA: Automação Avulso para tam:7 ── */}
+              <div style={{fontSize:13,color:S.sub,marginBottom:8}}>
+                {p.kits.map(k=>k.tam===7?"Automação Avulso":`Kit ${k.tam} (${k.volt})`).join(", ")}
+              </div>
+              {pgtoFaltando && (
+                <div style={{background:"#EF444422",borderRadius:8,padding:"6px 10px",marginBottom:8,fontSize:12,color:"#EF4444",fontWeight:600}}>
+                  ⚠️ Pagamento pendente — {fmt(p.totalFinal - totalPago)} a receber
+                </div>
+              )}
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div style={{fontSize:13}}>
+                  <span style={{color:S.dim}}>Pago: </span>
+                  <span style={{color:"#10B981",fontWeight:700}}>{fmt(totalPago)}</span>
+                  <span style={{color:S.dim}}> / {fmt(p.totalFinal)}</span>
+                </div>
+                {filtro!=="producao" && <Badge label={STATUS_ENV[p.statusEnvio||"aguardando"].label} cor={STATUS_ENV[p.statusEnvio||"aguardando"].cor}/>}
+                {filtro==="producao" && p.dataEnvio && <span style={{fontSize:12,color:S.dim}}>Prev: {fmtD(p.dataEnvio)}</span>}
+              </div>
+              <div style={{fontSize:12,color:S.dim,marginTop:8}}>
+                {fmtD(p.dataPedido)} · Tel: {p.telefone} · {p.vendedor}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{height:100}}/>
+    </div>
+  );
+}
+
+// ── DASHBOARD ─────────────────────────────────────────────────────────────────
+function Dashboard({pedidos, usuario}) {
+  const [periodo, setPeriodo] = useState("mes");
+  const [dataInicio, setDataInicio] = useState("");
+  const [dataFim, setDataFim] = useState("");
+  const agora = new Date();
+
+  // ── FILTRO POR data_pedido (corrigido — antes usava criadoEm) ────────────
+  const filtrar = (p) => {
+    const d = new Date((p.dataPedido||p.criadoEm)+"T00:00:00");
+    if(periodo==="personalizado") {
+      const ini = dataInicio ? new Date(dataInicio+"T00:00:00") : null;
+      const fim = dataFim   ? new Date(dataFim+"T23:59:59")    : null;
+      if(ini && d < ini) return false;
+      if(fim && d > fim) return false;
+      return true;
+    }
+    if(periodo==="mes") return d.getMonth()===agora.getMonth()&&d.getFullYear()===agora.getFullYear();
+    if(periodo==="ano") return d.getFullYear()===agora.getFullYear();
+    return true;
+  };
+
+  const lista = (usuario.role==="admin"?pedidos:pedidos.filter(p=>p.vendedor===usuario.nome)).filter(filtrar);
+  const fat = lista.reduce((s,p)=>s+p.totalFinal,0);
+  const recebido = lista.reduce((s,p)=>s+(p.entradas||[]).reduce((ss,e)=>ss+e.valor,0),0);
+  const aReceber = fat-recebido;
+  const totalKits = lista.reduce((s,p)=>s+p.kits.reduce((ss,k)=>ss+k.qtd,0),0);
+  const descTotal = lista.reduce((s,p)=>s+(p.descVal||0),0);
+  const agEnvio = lista.filter(p=>(p.statusEnvio||"aguardando")==="aguardando").length;
+  const agPgto = lista.filter(p=>sfin(p)==="parcial").length;
+
+  // ── POR KIT: agora inclui tam:7 (Automação Avulso) ───────────────────────
+  const porKit = [1,2,3,4,5,6,7].map(n=>({
+    n,
+    qtd: lista.reduce((s,p)=>s+p.kits.filter(k=>k.tam===n).reduce((ss,k)=>ss+k.qtd,0),0),
+    fat: lista.reduce((s,p)=>s+p.kits.filter(k=>k.tam===n).reduce((ss,k)=>ss+(PRECOS_KIT[n]||0)*k.qtd,0),0),
+  })).filter(k=>k.qtd>0);
+
+  const porVendedor = usuario.role==="admin"
+    ? Object.values(USUARIOS).map(u=>({
+        nome:u.nome,
+        kits:lista.filter(p=>p.vendedor===u.nome).reduce((s,p)=>s+p.kits.reduce((ss,k)=>ss+k.qtd,0),0),
+        fat:lista.filter(p=>p.vendedor===u.nome).reduce((s,p)=>s+p.totalFinal,0),
+      })).filter(v=>v.kits>0)
+    : [];
+
+  return (
+    <div style={{padding:16}}>
+      <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
+        {[{v:"mes",l:"Este mês"},{v:"ano",l:"Este ano"},{v:"tudo",l:"Tudo"},{v:"personalizado",l:"📅 Período"}].map(f=>(
+          <button key={f.v} onClick={()=>setPeriodo(f.v)} style={{
+            background:periodo===f.v?S.verde:S.card,color:periodo===f.v?"#0D1117":S.sub,
+            border:"none",borderRadius:20,padding:"8px 18px",fontSize:13,fontWeight:700,cursor:"pointer",
+          }}>{f.l}</button>
+        ))}
+      </div>
+      {periodo==="personalizado"&&(
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
+          <div>
+            <div style={{fontSize:11,color:S.dim,marginBottom:4,fontWeight:600,textTransform:"uppercase"}}>De</div>
+            <input type="date" value={dataInicio} onChange={e=>setDataInicio(e.target.value)}
+              style={{width:"100%",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"10px 12px",color:S.txt,fontSize:14,boxSizing:"border-box"}}/>
+          </div>
+          <div>
+            <div style={{fontSize:11,color:S.dim,marginBottom:4,fontWeight:600,textTransform:"uppercase"}}>Até</div>
+            <input type="date" value={dataFim} onChange={e=>setDataFim(e.target.value)}
+              style={{width:"100%",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"10px 12px",color:S.txt,fontSize:14,boxSizing:"border-box"}}/>
+          </div>
+        </div>
+      )}
+
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14}}>
+        {[
+          {l:"Faturamento",v:fmt(fat),c:S.verde},
+          {l:"Recebido",v:fmt(recebido),c:"#10B981"},
+          {l:"A receber",v:fmt(aReceber),c:"#F59E0B"},
+          {l:"Kits vendidos",v:totalKits,c:"#3B82F6"},
+        ].map((c,i)=>(
+          <div key={i} style={{background:S.card,borderRadius:16,padding:16}}>
+            <div style={{fontSize:12,color:S.dim,marginBottom:6}}>{c.l}</div>
+            <div style={{fontSize:20,fontWeight:800,color:c.c}}>{c.v}</div>
+          </div>
+        ))}
+      </div>
+
+      {usuario.role==="admin"&&(
+        <>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14}}>
+            <div style={{background:S.card,borderRadius:16,padding:16}}>
+              <div style={{fontSize:12,color:S.dim,marginBottom:6}}>Ag. envio</div>
+              <div style={{fontSize:26,fontWeight:800,color:"#EF4444"}}>{agEnvio}</div>
+            </div>
+            <div style={{background:S.card,borderRadius:16,padding:16}}>
+              <div style={{fontSize:12,color:S.dim,marginBottom:6}}>Ag. 2ª parcela</div>
+              <div style={{fontSize:26,fontWeight:800,color:"#F59E0B"}}>{agPgto}</div>
+            </div>
+          </div>
+
+          <Card>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:10,textTransform:"uppercase",letterSpacing:1}}>Descontos dados</div>
+            <div style={{fontSize:22,fontWeight:800,color:"#EF4444"}}>{fmt(descTotal)}</div>
+            <div style={{fontSize:13,color:S.dim,marginTop:4}}>{fat>0?((descTotal/(fat+descTotal))*100).toFixed(1):0}% do faturamento bruto</div>
+          </Card>
+
+          <Card>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>🚚 Fretes</div>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}>
+              <span style={{color:S.sub}}>Total cobrado</span>
+              <span style={{color:S.txt,fontWeight:700}}>{fmt(lista.reduce((s,p)=>s+(p.frete||0),0))}</span>
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14}}>
+              <span style={{color:S.sub}}>Já recebido</span>
+              <span style={{color:"#10B981",fontWeight:700}}>{fmt(lista.filter(p=>p.fretePago).reduce((s,p)=>s+(p.frete||0),0))}</span>
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",fontSize:14,borderTop:"1px solid "+S.borda,paddingTop:8}}>
+              <span style={{color:S.sub}}>A receber</span>
+              <span style={{color:"#F59E0B",fontWeight:700}}>{fmt(lista.filter(p=>!p.fretePago&&(p.statusEnvio==="enviado"||p.statusEnvio==="entregue")&&(p.frete||0)>0).reduce((s,p)=>s+(p.frete||0),0))}</span>
+            </div>
+          </Card>
+
+          <Card>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Por vendedor</div>
+            {porVendedor.length===0&&<div style={{fontSize:13,color:S.dim}}>Sem dados</div>}
+            {porVendedor.map((v,i)=>(
+              <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:i<porVendedor.length-1?"1px solid "+S.borda:"none"}}>
+                <div>
+                  <div style={{fontSize:14,fontWeight:600,color:S.txt}}>{v.nome}</div>
+                  <div style={{fontSize:12,color:S.dim}}>{v.kits} kits</div>
+                </div>
+                <div style={{fontSize:15,fontWeight:700,color:S.verde}}>{fmt(v.fat)}</div>
+              </div>
+            ))}
+          </Card>
+        </>
+      )}
+
+      <Card>
+        <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Por tipo de kit</div>
+        {porKit.length===0&&<div style={{fontSize:13,color:S.dim}}>Sem dados no período</div>}
+        {porKit.map((k,i)=>(
+          <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:i<porKit.length-1?"1px solid "+S.borda:"none"}}>
+            <div>
+              {/* ── LABEL CORRETO NO RELATÓRIO ── */}
+              <div style={{fontSize:14,fontWeight:600,color:S.txt}}>{KIT_LABEL(k.n)}</div>
+              <div style={{fontSize:12,color:S.dim}}>{k.qtd} unidades</div>
+            </div>
+            <div style={{fontSize:15,fontWeight:700,color:S.verde}}>{fmt(k.fat)}</div>
+          </div>
+        ))}
+      </Card>
+      <div style={{height:100}}/>
+    </div>
+  );
+}
+
+// ── NF-e AVULSA ──────────────────────────────────────────────────────────────
+// Transportadoras já cadastradas (dados tirados das notas anteriores)
+const TRANSPORTADORAS_PADRAO = [
+  { nome:"EXPRESSO SAO MIGUEL S/A", cnpj:"00428307000198", ie:"252936787", endereco:"AC PLINIO ARLINDO DE NES", municipio:"Chapeco", uf:"SC" },
+];
+const lerTransportadoras = () => {
+  try { const extra = JSON.parse(localStorage.getItem("transportadoras_ms")||"[]");
+    const todas = [...TRANSPORTADORAS_PADRAO];
+    extra.forEach(t=>{ if(!todas.some(x=>x.cnpj===t.cnpj)) todas.push(t); });
+    return todas;
+  } catch(e){ return [...TRANSPORTADORAS_PADRAO]; }
+};
+const salvarTransportadora = (t) => {
+  try { if(!t.cnpj || TRANSPORTADORAS_PADRAO.some(x=>x.cnpj===t.cnpj)) return;
+    const extra = JSON.parse(localStorage.getItem("transportadoras_ms")||"[]").filter(x=>x.cnpj!==t.cnpj);
+    extra.push(t); localStorage.setItem("transportadoras_ms", JSON.stringify(extra));
+  } catch(e){}
+};
+const TRANSP_VAZIA = { nome:"", cnpj:"", ie:"", endereco:"", municipio:"", uf:"" };
+
+function NfeAvulsa() {
+  const [razao, setRazao] = useState("");
+  const [cnpj, setCnpj] = useState("");
+  const [ie, setIe] = useState("");
+  const [email, setEmail] = useState("");
+  const [cep, setCep] = useState("");
+  const [logradouro, setLogradouro] = useState("");
+  const [numero, setNumero] = useState("");
+  const [bairro, setBairro] = useState("");
+  const [cidade, setCidade] = useState("");
+  const [uf, setUf] = useState("");
+  const [valor, setValor] = useState("");
+  const [descricao, setDescricao] = useState("Kit Automatico");
+  const [formaPgto, setFormaPgto] = useState("pix");
+  const [emitindo, setEmitindo] = useState(false);
+  const [statusNfe, setStatusNfe] = useState("");
+  const [linkNfe, setLinkNfe] = useState("");
+  const [txtWhats, setTxtWhats] = useState("");
+  const [extraindo, setExtraindo] = useState(false);
+  const [qtd, setQtd] = useState("1");
+  const [refAtual, setRefAtual] = useState("");
+  // Transporte
+  const [comTransp, setComTransp] = useState(false);
+  const [listaTransp, setListaTransp] = useState(lerTransportadoras);
+  const [transp, setTransp] = useState({...TRANSPORTADORAS_PADRAO[0]});
+  const [escolhaTransp, setEscolhaTransp] = useState(TRANSPORTADORAS_PADRAO[0].cnpj);
+  const [modFrete, setModFrete] = useState("0");
+  const [volQtd, setVolQtd] = useState("1");
+  const [volEspecie, setVolEspecie] = useState("");
+  const [volMarca, setVolMarca] = useState("");
+  const [volNum, setVolNum] = useState("");
+  const [pesoBruto, setPesoBruto] = useState("");
+  const [pesoLiquido, setPesoLiquido] = useState("");
+  const setT = (campo) => (v) => setTransp(t=>({...t,[campo]:v}));
+  const escolherTransp = (cnpjEscolhido) => {
+    setEscolhaTransp(cnpjEscolhido);
+    if(cnpjEscolhido==="nova") setTransp({...TRANSP_VAZIA});
+    else { const t = listaTransp.find(x=>x.cnpj===cnpjEscolhido); if(t) setTransp({...t}); }
+  };
+
+  const consultar = async () => {
+    if(!refAtual) return;
+    setEmitindo(true);
+    try {
+      const resp = await fetch("/api/nfe?ref="+refAtual);
+      const data = await resp.json();
+      setStatusNfe(data.status||"");
+      if(data.caminho_danfe) setLinkNfe(data.caminho_danfe);
+      if(data.status==="erro_autorizacao") alert("Recusada pela SEFAZ:\n"+(data.mensagem_sefaz||JSON.stringify(data.erros||data)));
+    } catch(e){ alert("Erro: "+e.message); }
+    setEmitindo(false);
+  };
+
+  const extrairDados = async () => {
+    if(!txtWhats.trim()) return alert("Cole o texto primeiro!");
+    setExtraindo(true);
+    try {
+      const resp = await fetch("/api/extrair", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ texto: txtWhats })
+      });
+      const parsed = await resp.json();
+      if(parsed.erro) throw new Error(parsed.erro);
+      if(parsed.razao)      setRazao(parsed.razao);
+      if(parsed.cnpj)       setCnpj(parsed.cnpj);
+      if(parsed.email)      setEmail(parsed.email);
+      if(parsed.cep)        setCep(parsed.cep);
+      if(parsed.logradouro) setLogradouro(parsed.logradouro);
+      if(parsed.numero)     setNumero(parsed.numero);
+      if(parsed.bairro)     setBairro(parsed.bairro);
+      if(parsed.cidade)     setCidade(parsed.cidade);
+      if(parsed.uf)         setUf(parsed.uf);
+      if(parsed.ie)         setIe(parsed.ie);
+      setTxtWhats("");
+    } catch(e) { alert("Erro ao extrair. Preencha manualmente."); }
+    setExtraindo(false);
+  };
+
+  const emitir = async () => {
+    if(!cnpj || !razao) return alert("Preencha pelo menos Razão Social e CPF/CNPJ!");
+    if(!valor || parseFloat(valor) <= 0) return alert("Informe o valor da nota!");
+    if(comTransp){
+      if(!transp.nome || transp.cnpj.replace(/\D/g,"").length!==14) return alert("Preencha o nome e o CNPJ (14 números) da transportadora!");
+      if(!pesoBruto || !volQtd) return alert("Informe a quantidade de volumes e o peso bruto!");
+    }
+    const resumoTransp = comTransp ? `\nTransportadora: ${transp.nome}\nVolumes: ${volQtd} · Peso bruto: ${pesoBruto} kg` : "";
+    if(!window.confirm(`Confirma emissão de NF-e avulsa\n\nDestinatário: ${razao}\nValor: R$ ${parseFloat(valor).toLocaleString("pt-BR", {minimumFractionDigits:2})}${resumoTransp}\n\nEsta nota terá VALOR FISCAL.`)) return;
+    setEmitindo(true);
+    setStatusNfe("");
+    setLinkNfe("");
+    try {
+      const refAvulsa = `avulsa_${Date.now()}`;
+      const resp = await fetch("/api/nfe", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({pedido:{
+          id: refAvulsa,
+          kits: [{tam: 1, qtd: 1, volt: "220v"}],
+          totalFinal: parseFloat(valor),
+          descricaoCustom: descricao,
+          clienteRazao: razao,
+          clienteCnpj: cnpj.replace(/\D/g,""),
+          clienteEmail: email,
+          clienteCep: cep,
+          clienteLogradouro: logradouro,
+          clienteNumero: numero,
+          clienteBairro: bairro,
+          clienteCidade: cidade,
+          clienteUf: uf || "SC",
+          clienteIe: ie,
+          formaPgto: formaPgto,
+          avulsa: true,
+          valorAvulso: parseFloat(valor),
+          descricaoAvulsa: descricao,
+          qtdAvulsa: parseInt(qtd)||1,
+          ...(comTransp ? { transporte: {
+            ...transp, modalidade: modFrete,
+            quantidade: volQtd, especie: volEspecie, marca: volMarca, numeracao: volNum,
+            pesoBruto, pesoLiquido: pesoLiquido || pesoBruto,
+          }} : {}),
+        }})
+      });
+      const data = await resp.json();
+      if(resp.status===200||resp.status===201||resp.status===202) {
+        setStatusNfe(data.status||"processando");
+        if(data.caminho_danfe) setLinkNfe(data.caminho_danfe);
+        setRefAtual(data.ref||"");
+        if(comTransp){ salvarTransportadora({...transp, cnpj:transp.cnpj.replace(/\D/g,"")}); setListaTransp(lerTransportadoras()); }
+        alert("✅ NF-e enviada à SEFAZ!\n\nAguarde alguns segundos e clique em 🔄 Consultar status.");
+      } else {
+        const detErros = data.erros&&data.erros.length>0 ? "\n\nDetalhes:\n"+data.erros.map(e=>"• "+(e.codigo||"")+": "+(e.mensagem||JSON.stringify(e))).join("\n") : "";
+        alert("Erro: "+(data.mensagem||data.erro||JSON.stringify(data))+detErros);
+      }
+    } catch(e){ alert("Erro: "+e.message); }
+    setEmitindo(false);
+  };
+
+  return (
+    <div style={{padding:16,paddingBottom:100}}>
+      <div style={{fontSize:16,fontWeight:800,color:S.verde,marginBottom:16,textTransform:"uppercase",letterSpacing:1}}>🧾 Emissão Avulsa de NF-e</div>
+
+      <Card>
+        <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:10,textTransform:"uppercase",letterSpacing:1}}>📋 Colar dados do WhatsApp</div>
+        <textarea value={txtWhats} onChange={e=>setTxtWhats(e.target.value)}
+          placeholder={"Cole aqui os dados do cliente enviados pelo WhatsApp..."}
+          style={{width:"100%",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:13,minHeight:80,boxSizing:"border-box",outline:"none",resize:"vertical",marginBottom:10}}/>
+        <Btn onClick={extrairDados} v="primary" full disabled={extraindo}>
+          {extraindo?"⏳ Extraindo...":"✨ Preencher automaticamente"}
+        </Btn>
+      </Card>
+
+      <Card>
+        <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Destinatário</div>
+        <Campo label="Razão Social / Nome completo" value={razao} onChange={setRazao} placeholder="Nome ou Razão Social"/>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+          <Campo label="CPF ou CNPJ (só números)" value={cnpj} onChange={setCnpj} placeholder="00000000000"/>
+          <Campo label="IE (se tiver)" value={ie} onChange={setIe} placeholder="Opcional"/>
+        </div>
+        <Campo label="Email" value={email} onChange={setEmail} placeholder="email@cliente.com" type="email"/>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+          <div style={{marginBottom:13}}>
+            <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>CEP</div>
+            <div style={{display:"flex",gap:8}}>
+              <input value={cep||""} onChange={async e=>{
+                setCep(e.target.value);
+                const c = e.target.value.replace(/\D/g,'');
+                if(c.length===8){
+                  try{const r=await fetch(`https://viacep.com.br/ws/${c}/json/`);const d=await r.json();
+                  if(!d.erro){setLogradouro(d.logradouro||"");setBairro(d.bairro||"");setCidade(d.localidade||"");setUf(d.uf||"");}}catch(e){}
+                }
+              }} placeholder="00000-000"
+                style={{flex:1,background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,outline:"none"}}/>
+            </div>
+          </div>
+          <Campo label="Número" value={numero} onChange={setNumero} placeholder="123"/>
+        </div>
+        <Campo label="Logradouro" value={logradouro} onChange={setLogradouro} placeholder="Rua, Av..."/>
+        <Campo label="Bairro" value={bairro} onChange={setBairro} placeholder="Bairro"/>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+          <Campo label="Cidade" value={cidade} onChange={setCidade} placeholder="Cidade"/>
+          <Campo label="UF" value={uf} onChange={setUf} placeholder="SC"/>
+        </div>
+      </Card>
+
+      <Card>
+        <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Nota Fiscal</div>
+        <Campo label="Descrição do produto/serviço" value={descricao} onChange={setDescricao} placeholder="Kit 4 Baldes Automatico 220v"/>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 2fr",gap:10}}>
+          <Campo label="Quantidade" value={qtd} onChange={setQtd} type="number" placeholder="1"/>
+          <Campo label="Valor TOTAL da nota (R$)" value={valor} onChange={setValor} type="number" placeholder="0,00"/>
+        </div>
+        <Sel label="Forma de pagamento" value={formaPgto} onChange={setFormaPgto}
+          opts={[{v:"pix",l:"PIX"},{v:"cartao",l:"Cartão"},{v:"boleto",l:"Boleto"}]}/>
+      </Card>
+
+      <Card>
+        <label style={{display:"flex",alignItems:"center",gap:10,cursor:"pointer"}}>
+          <input type="checkbox" checked={comTransp} onChange={e=>setComTransp(e.target.checked)} style={{width:20,height:20,accentColor:S.verde}}/>
+          <span style={{fontSize:12,fontWeight:700,color:S.verde,textTransform:"uppercase",letterSpacing:1}}>🚚 Enviar por transportadora</span>
+        </label>
+        {comTransp&&(
+          <div style={{marginTop:14}}>
+            <Sel label="Transportadora" value={escolhaTransp} onChange={escolherTransp}
+              opts={[...listaTransp.map(t=>({v:t.cnpj,l:t.nome})),{v:"nova",l:"➕ Outra transportadora"}]}/>
+            <Campo label="Razão social" value={transp.nome} onChange={setT("nome")} placeholder="Nome da transportadora"/>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <Campo label="CNPJ (só números)" value={transp.cnpj} onChange={setT("cnpj")} placeholder="00000000000000"/>
+              <Campo label="Inscrição estadual" value={transp.ie} onChange={setT("ie")} placeholder="Opcional"/>
+            </div>
+            <Campo label="Endereço" value={transp.endereco} onChange={setT("endereco")} placeholder="Rua, número"/>
+            <div style={{display:"grid",gridTemplateColumns:"2fr 1fr",gap:10}}>
+              <Campo label="Município" value={transp.municipio} onChange={setT("municipio")} placeholder="Cidade"/>
+              <Campo label="UF" value={transp.uf} onChange={setT("uf")} placeholder="SC"/>
+            </div>
+            <Sel label="Frete por conta" value={modFrete} onChange={setModFrete}
+              opts={[{v:"0",l:"0 - Remetente (CIF) — a Machado paga"},{v:"1",l:"1 - Destinatário (FOB) — o cliente paga"},{v:"2",l:"2 - Terceiros"},{v:"9",l:"9 - Sem frete"}]}/>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,margin:"6px 0 10px",textTransform:"uppercase",letterSpacing:1}}>📦 Volumes</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <Campo label="Quantidade de volumes" value={volQtd} onChange={setVolQtd} type="number" placeholder="1"/>
+              <Campo label="Espécie" value={volEspecie} onChange={setVolEspecie} placeholder="Ex.: CAIXA"/>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <Campo label="Peso bruto (kg)" value={pesoBruto} onChange={setPesoBruto} type="number" placeholder="5,000"/>
+              <Campo label="Peso líquido (kg)" value={pesoLiquido} onChange={setPesoLiquido} type="number" placeholder="Igual ao bruto"/>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <Campo label="Marca" value={volMarca} onChange={setVolMarca} placeholder="Opcional"/>
+              <Campo label="Numeração" value={volNum} onChange={setVolNum} placeholder="Opcional"/>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {statusNfe&&(
+        <Card>
+          <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>Status</div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}}>
+            <div style={{fontSize:14,fontWeight:700,color:statusNfe==="autorizado"?S.verde:statusNfe==="erro_autorizacao"?"#F87171":"#FBBF24"}}>
+              {({autorizado:"Autorizada",erro_autorizacao:"Recusada pela SEFAZ",processando_autorizacao:"Processando..."})[statusNfe]||statusNfe}
+            </div>
+            {refAtual&&<Btn onClick={consultar} disabled={emitindo}>🔄 Consultar status</Btn>}
+          </div>
+          {linkNfe&&<a href={linkNfe} target="_blank" rel="noreferrer" style={{fontSize:13,color:"#3B82F6",display:"block",marginTop:8}}>📄 Ver DANFE</a>}
+        </Card>
+      )}
+
+      <Btn onClick={emitir} v="primary" sz="lg" full disabled={emitindo}>
+        {emitindo?"⏳ Emitindo...":"🧾 Emitir NF-e"}
+      </Btn>
+    </div>
+  );
+}
+
+// ── APP ───────────────────────────────────────────────────────────────────────
+export default function App() {
+  const [usuario, setUsuario] = useState(null);
+  const [pedidos, setPedidos] = useState([]);
+  const [tela, setTela] = useState("pedidos");
+  const [subTela, setSubTela] = useState(null);
+  const [pedSel, setPedSel] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const pedSelRef = useRef(null);
+
+  useEffect(()=>{ carregarDados().then(p=>{setPedidos(p);setLoading(false);}); },[]);
+
+  const salvar = async (lista) => { setPedidos(lista); await salvarDados(lista); };
+
+  const onSalvarPedido = async (p) => {
+    const lista = pedidos.find(x=>x.id===p.id) ? pedidos.map(x=>x.id===p.id?p:x) : [p,...pedidos];
+    setPedidos(lista);
+    localStorage.setItem("pedidos_ms", JSON.stringify(lista));
+    setSubTela(null);
+    setPedSel(null);
+    pedSelRef.current = null;
+    let tentativas = 0;
+    while (tentativas < 3) {
+      try {
+        await salvarPedido(p);
+        break;
+      } catch(e) {
+        tentativas++;
+        console.error(`Tentativa ${tentativas} salvar pedido:`, e);
+        if (tentativas < 3) await new Promise(r => setTimeout(r, 1000 * tentativas));
+      }
+    }
+  };
+
+  const deletarPedido = async (id) => {
+    if(!window.confirm("Tem certeza que deseja excluir este pedido? Esta ação não pode ser desfeita.")) return;
+    try {
+      await fetch(`${SUPABASE_URL}/rest/v1/pedidos?id=eq.${id}`, {
+        method: "DELETE",
+        headers: {
+          "apikey": SUPABASE_KEY,
+          "Authorization": `Bearer ${SUPABASE_KEY}`,
+        },
+      });
+    } catch(e) { console.error("Erro ao deletar:", e); }
+    const lista = pedidos.filter(x => x.id !== id);
+    setPedidos(lista);
+    localStorage.setItem("pedidos_ms", JSON.stringify(lista));
+    setSubTela(null);
+    setPedSel(null);
+    pedSelRef.current = null;
+  };
+
+  const onAtualizar = async (p) => {
+    pedSelRef.current = p;
+    setPedSel(p);
+    setPedidos(prev => {
+      const lista = prev.map(x => x.id===p.id ? p : x);
+      localStorage.setItem("pedidos_ms", JSON.stringify(lista));
+      return lista;
+    });
+    let tentativas = 0;
+    let salvoOk = false;
+    while (tentativas < 3) {
+      try {
+        await salvarPedido(p);
+        salvoOk = true;
+        break;
+      } catch(e) {
+        tentativas++;
+        console.error(`Tentativa ${tentativas} falhou:`, e.message);
+        if (tentativas < 3) await new Promise(r => setTimeout(r, 1500));
+      }
+    }
+    if (!salvoOk) {
+      alert("⚠️ ATENÇÃO: Não foi possível salvar no servidor.\n\nOs dados estão salvos localmente neste dispositivo, mas podem ser perdidos se você limpar o cache ou acessar de outro aparelho.\n\nTente novamente em alguns segundos.");
+    }
+  };
+
+  if(!usuario) return <Login onLogin={setUsuario}/>;
+
+  const pedidoAtivo = pedSel || pedSelRef.current;
+
+  if(subTela==="novo") return <FormPedido usuario={usuario} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
+  if(subTela==="editar"&&pedidoAtivo) return <FormPedido usuario={usuario} pedidoInicial={pedidoAtivo} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
+  if(subTela==="detalhe"&&pedidoAtivo) return <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario}/>;
+
+  return (
+    <div style={{background:S.bg,minHeight:"100vh",maxWidth:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
+      <div style={{background:S.card,padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,zIndex:50,borderBottom:"1px solid "+S.borda}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <span style={{fontSize:26}}>🪣</span>
+          <div>
+            <div style={{fontSize:15,fontWeight:800,color:S.verde,letterSpacing:-0.5}}>MACHADO SISTEMAS</div>
+            <div style={{fontSize:9,color:S.dim,letterSpacing:0}}>v2.2</div>
+            <div style={{fontSize:11,color:S.dim}}>Olá, {usuario.nome}! 👋</div>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center"}}>
+          <button onClick={()=>setSubTela("novo")} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:10,padding:"8px 16px",fontWeight:700,fontSize:14,cursor:"pointer"}}>+ Novo</button>
+          <button onClick={()=>setUsuario(null)} style={{background:"none",border:"none",color:S.dim,fontSize:20,cursor:"pointer",padding:4}}>⎋</button>
+        </div>
+      </div>
+
+      <div style={{paddingBottom:80}}>
+        {loading ? (
+          <div style={{textAlign:"center",padding:60,color:S.dim}}>
+            <div style={{fontSize:40,marginBottom:12}}>⏳</div>
+            <div>Carregando...</div>
+          </div>
+        ) : (
+          <>
+            {tela==="pedidos"&&<ListaPedidos pedidos={pedidos} usuario={usuario} onSelecionar={p=>{setPedSel(p);setSubTela("detalhe");}}/>}
+            {tela==="dashboard"&&<Dashboard pedidos={pedidos} usuario={usuario}/>}
+            {tela==="nfeavulsa"&&usuario.role==="admin"&&<NfeAvulsa/>}
+          </>
+        )}
+      </div>
+
+      <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.card,borderTop:"1px solid "+S.borda,display:"flex",zIndex:50}}>
+        {[
+          {id:"pedidos",icon:"📦",l:"Pedidos"},
+          ...(usuario.role==="admin"?[{id:"dashboard",icon:"📊",l:"Relatórios"}]:[]),
+          ...(usuario.role==="admin"?[{id:"nfeavulsa",icon:"🧾",l:"NF-e"}]:[]),
+        ].map(n=>(
+          <button key={n.id} onClick={()=>setTela(n.id)} style={{
+            flex:1,background:"none",border:"none",padding:"13px 0",cursor:"pointer",
+            color:tela===n.id?S.verde:S.dim,display:"flex",flexDirection:"column",alignItems:"center",gap:3,
+          }}>
+            <span style={{fontSize:22}}>{n.icon}</span>
+            <span style={{fontSize:11,fontWeight:700}}>{n.l}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
