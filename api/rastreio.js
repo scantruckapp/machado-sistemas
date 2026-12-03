@@ -174,14 +174,8 @@ async function processar(p, { avisar, teste }) {
     let i = ja ? eventos.findIndex((e) => chaveEvento(e) === ja) + 1 : 0;
     if (i < 0) i = 0;
     const novos = eventos.slice(i);
-    // Avisa uma vez por etapa (vários "em trânsito" seguidos viram um aviso só);
-    // problemas são sempre avisados.
-    let etapaAvisada = p.rastreio_etapa_avisada || '';
-    const paraAvisar = [];
-    for (const e of novos) {
-      const et = classificar(e);
-      if (et === 'problema' || et !== etapaAvisada) { paraAvisar.push(e); etapaAvisada = et; }
-    }
+    // Avisa TODA nova movimentação dos Correios (passo a passo).
+    const paraAvisar = novos;
     // Se ficaram vários pendentes (ex.: primeiro dia do robô), manda só o mais recente,
     // e só se for recente (até 48 h). Evento antigo é marcado como avisado, sem mandar.
     const recente = (e) => !e.data || (Date.now() - new Date(e.data).getTime()) < 48 * 3600e3;
