@@ -206,6 +206,65 @@ async function processar(p, { avisar, teste }) {
 }
 
 // ── Handler ────────────────────────────────────────────────────────────────
+// ── Lembrete diário de recompra de copos (para o dono) ─────────────────────
+// Mesma conta do app: consumo/mês → quando acaba → avisar 33 dias antes.
+const DIAS_REPOSICAO = 33;
+const dia = (d) => new Date(String(d).slice(0, 10) + 'T12:00:00');
+const addD = (iso, n) => { const d = dia(iso); d.setDate(d.getDate() + Math.round(n)); return d.toISOString().slice(0, 10); };
+const PORTE_MES = { pequena: 1500, media: 3500, grande: 8000 };
+const chaveCli = (p) => String(p.telefone || '').replace(/\D/g, '').slice(-8) || String(p.cliente || '').trim().toLowerCase();
+const qtdCopos = (p) => (p.kits || []).filter((k) => k.cat === 'copo').reduce((t, k) => t + (Number(k.qtd) || 0), 0);
+function infoRecompra(p, hojeIso, hist) {
+  const kits = p.kits || [];
+  if (!kits.some((k) => k.cat === 'copo')) return null;
+  const r = kits[0].recompra || {};
+  if (r.contatado) return null;
+  const qtd = qtdCopos(p);
+  // consumo real pelo histórico (últimos 4 pedidos), senão o informado
+  let mes = 0;
+  const h = (hist || []).slice(-4);
+  if (h.length >= 2) {
+    const d = (dia(h[h.length - 1].data_pedido) - dia(h[0].data_pedido)) / 864e5;
+    if (d >= 10) mes = h.slice(0, -1).reduce((t, x) => t + qtdCopos(x), 0) / d * 30;
+  }
+  if (!mes) mes = Number(r.dia) > 0 ? Number(r.dia) * 30 : Number(r.consumo) > 0 ? Number(r.consumo)
+    : Number(r.fat) > 0 ? Number(r.fat) / (Number(r.ticket) || 30) * 1.4 : PORTE_MES[r.porte] || 0;
+  const dias = mes > 0 ? qtd / (mes / 30) : 30;
+  const ent = (p.rastreio_eventos || []).slice().reverse().find((e) => /entregue/i.test(e.descricao || '') && !/n[aã]o/i.test(e.descricao || ''));
+  const entrega = ent?.data ? String(ent.data).slice(0, 10) : addD(p.data_envio || p.data_pedido || hojeIso, 5);
+  const acaba = addD(entrega, dias);
+  const agir = addD(acaba, -DIAS_REPOSICAO);
+  return { agir, acaba };
+}
+async function lembreteRecompra(teste) {
+  const destino = String(env('WHATSAPP_DONO') || '5548999471555').replace(/\D/g, '');
+  const hojeIso = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  const desde = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+  const lista = await sb(`/pedidos?select=id,cliente,telefone,kits,data_pedido,data_envio,rastreio_eventos&data_pedido=gte.${desde}`, { headers: { Prefer: '' } }) || [];
+  const grupos = {};
+  for (const p of lista) {
+    if (!(p.kits || []).some((k) => k.cat === 'copo')) continue;
+    (grupos[chaveCli(p)] = grupos[chaveCli(p)] || []).push(p);
+  }
+  const chamar = Object.values(grupos).map((g) => { g.sort((a, b) => String(a.data_pedido).localeCompare(String(b.data_pedido))); const p = g[g.length - 1]; return { p, i: infoRecompra(p, hojeIso, g) }; })
+    .filter((x) => x.i && x.i.agir <= hojeIso)
+    .sort((a, b) => a.i.agir.localeCompare(b.i.agir));
+  if (!chamar.length) return { recompra: 'nenhum cliente para chamar hoje' };
+  const fmt = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+  const listaTxt = chamar.map((x) => `${x.p.cliente} (acaba ~${fmt(x.i.acaba)})`).join('; ');
+  const params = ['Felipe', `${chamar.length} cliente(s) de copos para chamar hoje: ${listaTxt}`];
+  if (teste) return { recompra: params[1], para: destino, teste: true };
+  const r = await fetch(`${GRAPH}/${env('WHATSAPP_PHONE_ID')}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env('WHATSAPP_TOKEN')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to: destino, type: 'template',
+      template: { name: env('WHATSAPP_TEMPLATE_RECOMPRA') || 'lembrete_recompra', language: { code: 'pt_BR' },
+        components: [{ type: 'body', parameters: params.map((t) => ({ type: 'text', text: t.slice(0, 900) })) }] } }),
+  });
+  const d = await r.json().catch(() => ({}));
+  return r.ok ? { recompra: params[1], para: destino, ok: true } : { recompra: params[1], erro: 'WhatsApp: ' + (d.error?.message || r.status) };
+}
+
 export default async function handler(req, res) {
   const faltando = ['CORREIOS_USUARIO', 'CORREIOS_CODIGO_ACESSO', 'CORREIOS_CONTRATO', 'SUPABASE_URL', 'SUPABASE_SERVICE_KEY'].filter((k) => !env(k));
   if (faltando.length) return res.status(500).json({ mensagem: 'Faltam variáveis na Vercel: ' + faltando.join(', ') });
@@ -244,6 +303,11 @@ export default async function handler(req, res) {
     }
 
     const teste = req.query.teste === '1';
+    // Lembrete de recompra: ?recompra=1 força; senão sai sozinho na rodada das 8h (Brasília)
+    const horaBR = (new Date().getUTCHours() + 21) % 24;
+    if (req.query.recompra === '1') return res.status(200).json(await lembreteRecompra(teste));
+    let recompra = null;
+    if (horaBR === 8) { try { recompra = await lembreteRecompra(teste); } catch (e) { recompra = { erro: e.message }; } }
     if (!teste && (!env('WHATSAPP_TOKEN') || !env('WHATSAPP_PHONE_ID'))) return res.status(500).json({ mensagem: 'Faltam WHATSAPP_TOKEN e WHATSAPP_PHONE_ID na Vercel.' });
 
     const desde = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
@@ -254,7 +318,7 @@ export default async function handler(req, res) {
       try { resultados.push(await processar(p, { avisar: true, teste })); }
       catch (err) { resultados.push({ id: p.id, cliente: p.cliente, rastreio: p.rastreio, erro: err.message }); }
     }
-    return res.status(200).json({ teste, pedidos: resultados.length, resultados });
+    return res.status(200).json({ teste, recompra, pedidos: resultados.length, resultados });
   } catch (err) {
     return res.status(500).json({ mensagem: err.message });
   }

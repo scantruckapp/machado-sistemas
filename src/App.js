@@ -41,6 +41,68 @@ const resumoItens = (p) => (p.kits||[]).map(k=>k.cat==="copo"
   ? `${nomeProd(k.prod)} (${(Number(k.qtd)||0).toLocaleString("pt-BR")} un)`
   : (k.tam===7?"Automação Avulso":`Kit ${k.tam} (${k.volt})`)).join(", ");
 
+// ── RECOMPRA DE COPOS ───────────────────────────────────────────────────────
+// Calibrado com as lojas The Best: Farroupilha fatura ~R$170 mil, ticket R$30 (~5.700 vendas)
+// e usa ~8.000 copos/mês → ~1,4 copo por venda (família pesa junto numa venda só).
+// Novo Hamburgo / Capivari (lojas menores): ~3.000–4.000 copos/mês.
+const COPOS_POR_VENDA = 1.4;
+const PORTES = [
+  {v:"",  l:"— não sei —", mes:0},
+  {v:"pequena", l:"Pequena (~1.500 copos/mês)", mes:1500},
+  {v:"media",   l:"Média (~3.500 copos/mês)", mes:3500},
+  {v:"grande",  l:"Grande (~8.000 copos/mês)", mes:8000},
+];
+const DIAS_REPOSICAO = 21 + 7 + 5; // produção (15 dias úteis ≈ 21 corridos) + transporte + margem
+const addDias = (iso, n) => { const d = new Date(iso+"T12:00:00"); d.setDate(d.getDate()+Math.round(n)); return d.toISOString().split("T")[0]; };
+const difDias = (a, b) => Math.round((new Date(a+"T12:00:00") - new Date(b+"T12:00:00"))/864e5);
+// Consumo informado (ordem de confiança): copos/dia → faturamento → porte da loja
+const consumoInformado = (r) => {
+  if(!r) return {mes:0, fonte:""};
+  if(Number(r.dia)>0) return {mes:Number(r.dia)*30, fonte:"informado (copos/dia)"};
+  if(Number(r.consumo)>0) return {mes:Number(r.consumo), fonte:"informado"};
+  if(Number(r.fat)>0) return {mes:Number(r.fat)/(Number(r.ticket)||30)*COPOS_POR_VENDA, fonte:"pelo faturamento"};
+  const pt = PORTES.find(x=>x.v===r.porte&&x.mes);
+  if(pt) return {mes:pt.mes, fonte:"pelo porte da loja"};
+  return {mes:0, fonte:""};
+};
+const consumoMes = (r) => consumoInformado(r).mes;
+const chaveCliente = (p) => String(p.telefone||"").replace(/\D/g,"").slice(-8) || (p.cliente||"").trim().toLowerCase();
+const qtdCopos = (p) => (p.kits||[]).filter(k=>k.cat==="copo").reduce((t,k)=>t+(Number(k.qtd)||0),0);
+// Consumo REAL: copos comprados antes do último pedido ÷ dias entre o 1º e o último pedido
+const consumoReal = (p, todos) => {
+  if(!todos) return 0;
+  const k = chaveCliente(p);
+  const hist = todos.filter(x=>ehCopos(x)&&chaveCliente(x)===k&&(x.dataPedido||"")<=(p.dataPedido||"")).sort((a,b)=>(a.dataPedido||"").localeCompare(b.dataPedido||""));
+  if(hist.length<2) return 0;
+  const ult = hist.slice(-4);                          // últimos 4 pedidos
+  const dias = difDias(ult[ult.length-1].dataPedido, ult[0].dataPedido);
+  if(dias<10) return 0;
+  const qtd = ult.slice(0,-1).reduce((t,x)=>t+qtdCopos(x),0);
+  return qtd/dias*30;
+};
+const dataEntrega = (p) => {
+  const ent = (p.rastreioEventos||[]).slice().reverse().find(e=>/entregue/i.test(e.descricao||"")&&!/n[aã]o/i.test(e.descricao||""));
+  if(ent&&ent.data) return String(ent.data).slice(0,10);
+  return addDias(p.dataEnvio||p.dataPedido||hoje(), 5);
+};
+const recompraInfo = (p, todos) => {
+  if(!ehCopos(p)) return null;
+  const r = (p.kits||[])[0]?.recompra || {};
+  const qtd = qtdCopos(p);
+  const real = consumoReal(p, todos);
+  const inf = consumoInformado(r);
+  const mes = real>0 ? real : inf.mes;
+  const fonte = real>0 ? "real (histórico de compras)" : inf.fonte;
+  const dias = mes>0 ? qtd/(mes/30) : 30;              // sem nada informado: 30 dias
+  const entrega = dataEntrega(p);
+  const acaba = addDias(entrega, dias);
+  const agir = addDias(acaba, -DIAS_REPOSICAO);
+  const falta = difDias(agir, hoje());
+  const nivel = r.contatado ? "ok" : falta<=0 ? "urgente" : falta<=7 ? "semana" : "ok";
+  return {qtd, mes, fonte, real:real>0, dias:Math.round(dias), entrega, acaba, agir, falta, nivel, contatado:r.contatado||"", estimado:!(mes>0)};
+};
+const msgRecompra = (p, info) => `Oi, ${(p.cliente||"").split(" ")[0]}! Tudo bem? 😊\n\nPelas nossas contas, os copos/potes do seu último pedido devem durar até ${fmtD(info.acaba)}.\n\nComo a produção leva 15 dias úteis, já podemos programar o próximo lote para não faltar nada aí na loja. Quer que eu repita o mesmo pedido?`;
+
 const STATUS_FIN = {
   pendente: { label: "Pendente", cor: "#EF4444" },
   parcial: { label: "Parcial", cor: "#F59E0B" },
@@ -397,6 +459,11 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
   const [dataPedido, setDataPedido] = useState(dp);
   const [dataEnvio, setDataEnvio] = useState(ed.dataEnvio||prevEnvio(dp));
   const [kits, setKits] = useState(ed.kits||(copos?[novoCopo()]:[{tam:4,qtd:1,volt:"220v"}]));
+  const rc0 = (ed.kits||[])[0]?.recompra || {};
+  const [rcFat, setRcFat] = useState(rc0.fat||"");
+  const [rcTicket, setRcTicket] = useState(rc0.ticket||"30");
+  const [rcDia, setRcDia] = useState(rc0.dia||(rc0.consumo?String(Math.round(rc0.consumo/30)):""));
+  const [rcPorte, setRcPorte] = useState(rc0.porte||"");
   const [desc, setDesc] = useState(ed.desconto||0);
   const [obs, setObs] = useState(ed.obs||"");
   const [entradaValor, setEntradaValor] = useState("");
@@ -508,7 +575,8 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
     onSalvar({
       id: ed.id||uid(),
       cliente: cliente.trim(), telefone: tel.trim(),
-      dataPedido, dataEnvio, kits, desconto: Number(desc),
+      dataPedido, dataEnvio, desconto: Number(desc),
+      kits: copos ? kits.map((k,i)=>i===0?{...k, recompra:{...rc0, fat:rcFat, ticket:rcTicket, dia:rcDia, porte:rcPorte, consumo:""}}:k) : kits,
       subtotal: sub, descVal: dv, totalFinal: total, obs,
       vendedor: ed.vendedor||usuario.nome,
       entradas: entradaValor && parseFloat(entradaValor) > 0
@@ -567,7 +635,29 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
           ))}
           <Btn onClick={addKit} v="secondary" sz="sm">+ Adicionar produto</Btn>
         </Card>
-        ) : (
+        ) : null}
+        {copos ? (()=>{
+          const inf = consumoInformado({fat:rcFat,ticket:rcTicket,dia:rcDia,porte:rcPorte});
+          const mes = inf.mes;
+          const qtd = kits.reduce((t,k)=>t+(Number(k.qtd)||0),0);
+          const dias = mes>0 ? Math.round(qtd/(mes/30)) : null;
+          return (
+          <Card>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:6,textTransform:"uppercase",letterSpacing:1}}>🔔 Consumo do cliente (recompra)</div>
+            <div style={{fontSize:12,color:S.dim,marginBottom:12}}>Preencha <b>o que souber</b> — vale o primeiro preenchido, nesta ordem. A partir do 2º pedido do cliente o sistema usa o <b>consumo real</b> automaticamente.</div>
+            <Campo label="1) Copos por dia (pergunte ao lojista)" value={rcDia} onChange={setRcDia} type="number" placeholder="ex: 120"/>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+              <Campo label="2) Faturamento/mês (R$)" value={rcFat} onChange={setRcFat} type="number" placeholder="ex: 80000"/>
+              <Campo label="Ticket médio (R$)" value={rcTicket} onChange={setRcTicket} type="number" placeholder="30"/>
+            </div>
+            <Sel label="3) Porte da loja" value={rcPorte} onChange={setRcPorte} opts={PORTES.map(x=>({v:x.v,l:x.l}))}/>
+            <div style={{background:S.card2,borderRadius:10,padding:"10px 12px",fontSize:13,color:S.sub,border:"1px solid "+S.borda}}>
+              {mes>0
+                ? <>≈ <b style={{color:S.txt}}>{Math.round(mes).toLocaleString("pt-BR")} copos/mês</b> <span style={{color:S.dim}}>({inf.fonte})</span> · este pedido ({qtd.toLocaleString("pt-BR")} un) dura <b style={{color:S.verde}}>~{dias} dias</b>{dias<DIAS_REPOSICAO&&<div style={{color:"#F59E0B",marginTop:4}}>⚠️ Dura menos que o prazo de reposição ({DIAS_REPOSICAO} dias). Já ofereça o próximo lote na entrega!</div>}</>
+                : <>Sem consumo informado: o sistema considera que o pedido dura <b>30 dias</b>.</>}
+            </div>
+          </Card>);
+        })() : (
         <Card>
           <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Kits</div>
           {kits.map((k,i)=>(
@@ -700,7 +790,7 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
 }
 
 // ── DETALHE PEDIDO ────────────────────────────────────────────────────────────
-function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usuario}) {
+function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usuario, todos}) {
   const [novaEnt, setNovaEnt] = useState("");
   const [comprovante, setComprovante] = useState(null);
   const [analisando, setAnalisando] = useState(false);
@@ -1059,6 +1149,21 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
             </>
           )}
         </Card>
+
+        {ehCopos(pedido)&&(()=>{ const i=recompraInfo(pedido, todos); const cor={urgente:"#EF4444",semana:"#F59E0B",ok:"#10B981"}[i.nivel]; return (
+          <Card>
+            <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>🔔 Recompra</div>
+            {[["Consumo",i.estimado?"não informado (considera 30 dias)":`~${Math.round(i.mes).toLocaleString("pt-BR")} copos/mês · ${i.fonte}`],
+              ["Entrega",fmtD(i.entrega)+((pedido.rastreioEventos||[]).some(e=>/entregue/i.test(e.descricao||""))?"":" (prevista)")],
+              ["Deve acabar em",`${fmtD(i.acaba)} (~${i.dias} dias)`],
+              ["Chamar o cliente até",fmtD(i.agir)]].map(([l,v])=>(
+              <div key={l} style={{display:"flex",justifyContent:"space-between",marginBottom:8,fontSize:14,gap:10}}><span style={{color:S.sub}}>{l}</span><span style={{color:S.txt,textAlign:"right"}}>{v}</span></div>
+            ))}
+            <div style={{marginTop:6,padding:"8px 12px",borderRadius:10,background:cor+"22",border:"1px solid "+cor,color:cor,fontSize:13,fontWeight:700}}>
+              {i.contatado?`✓ Cliente contatado em ${fmtD(i.contatado)}`:i.falta<=0?"🔴 Hora de chamar o cliente para o próximo pedido!":i.falta<=7?`🟡 Chamar em ${i.falta} dia(s)`:`🟢 Em dia — chamar em ${i.falta} dias`}
+            </div>
+            <div style={{fontSize:12,color:S.dim,marginTop:8}}>Para ajustar o consumo, use ✏️ Editar.</div>
+          </Card>); })()}
 
         {(textoRastreio||(pedido.rastreio&&pedido.frete>0))&&(
           <Card>
@@ -1461,6 +1566,57 @@ function RastreioTimeline({pedido, onAtualizar}) {
           {lista.length>3&&<button onClick={()=>setAberto(!aberto)} style={{background:"none",border:"none",color:"#3B82F6",fontSize:12,cursor:"pointer",padding:"4px 0"}}>{aberto?"Ver menos":`Ver todas as ${lista.length} etapas`}</button>}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── Painel de recompra (aba Copos) ──
+function PainelRecompra({pedidos, onAtualizar, onSelecionar, onRepetir}) {
+  const [aberto, setAberto] = useState(true);
+  // só o pedido de copos mais recente de cada cliente
+  const ult = {};
+  pedidos.filter(ehCopos).forEach(p=>{
+    const k = (String(p.telefone||"").replace(/\D/g,"").slice(-8)) || (p.cliente||"").trim().toLowerCase();
+    if(!ult[k] || (p.dataPedido||"") > (ult[k].dataPedido||"")) ult[k]=p;
+  });
+  const itens = Object.values(ult).map(p=>({p, i:recompraInfo(p, pedidos)})).filter(x=>x.i)
+    .sort((a,b)=>a.i.falta-b.i.falta);
+  const urg = itens.filter(x=>x.i.nivel==="urgente"), sem = itens.filter(x=>x.i.nivel==="semana");
+  if(!itens.length) return null;
+  const cor = {urgente:"#EF4444", semana:"#F59E0B", ok:"#10B981"};
+  const marcar = (p) => {
+    const k0 = {...p.kits[0], recompra:{...(p.kits[0].recompra||{}), contatado: p.kits[0].recompra?.contatado ? "" : hoje()}};
+    onAtualizar({...p, kits:[k0, ...p.kits.slice(1)]});
+  };
+  const zap = (p,i) => {
+    const n = String(p.telefone||"").replace(/\D/g,""); const num = n.startsWith("55")||String(p.telefone).startsWith("+") ? n : "55"+n;
+    window.open(`https://wa.me/${num}?text=${encodeURIComponent(msgRecompra(p,i))}`,"_blank");
+  };
+  return (
+    <div style={{margin:"0 16px 12px",background:S.card,borderRadius:14,border:"1px solid "+(urg.length?"#EF4444":S.borda),overflow:"hidden"}}>
+      <button onClick={()=>setAberto(!aberto)} style={{width:"100%",background:"none",border:"none",padding:"12px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",color:S.txt}}>
+        <span style={{fontWeight:800,fontSize:14}}>🔔 Recompra {urg.length>0&&<span style={{background:"#EF4444",color:"#fff",borderRadius:999,padding:"2px 8px",fontSize:12,marginLeft:6}}>{urg.length} ligar hoje</span>}{sem.length>0&&<span style={{background:"#F59E0B",color:"#0D1117",borderRadius:999,padding:"2px 8px",fontSize:12,marginLeft:6}}>{sem.length} esta semana</span>}</span>
+        <span style={{color:S.dim}}>{aberto?"▲":"▼"}</span>
+      </button>
+      {aberto&&itens.map(({p,i})=>(
+        <div key={p.id} style={{padding:"10px 14px",borderTop:"1px solid "+S.borda,opacity:i.contatado?0.55:1}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
+            <div onClick={()=>onSelecionar(p)} style={{cursor:"pointer",flex:1}}>
+              <div style={{fontWeight:700,fontSize:14,color:S.txt}}><span style={{color:cor[i.nivel]}}>●</span> {p.cliente}</div>
+              <div style={{fontSize:12,color:S.dim}}>
+                {i.contatado ? `✓ Contatado em ${fmtD(i.contatado)}` :
+                 i.falta<=0 ? `Chamar já · era para ${fmtD(i.agir)}` : `Chamar em ${i.falta} dia${i.falta>1?"s":""} (${fmtD(i.agir)})`}
+                {" · acaba ~"}{fmtD(i.acaba)}{i.estimado?" (estimado 30 dias)":` · ${Math.round(i.mes).toLocaleString("pt-BR")}/mês${i.real?" ✓ real":""}`}
+              </div>
+            </div>
+            <div style={{display:"flex",gap:6}}>
+              <button onClick={()=>zap(p,i)} title="Chamar no WhatsApp" style={{background:"#25D36622",border:"1px solid #25D366",color:"#25D366",borderRadius:8,padding:"6px 9px",cursor:"pointer",fontSize:13,fontWeight:700}}>💬</button>
+              <button onClick={()=>onRepetir(p)} title="Novo pedido igual" style={{background:S.card2,border:"1px solid "+S.borda,color:S.txt,borderRadius:8,padding:"6px 9px",cursor:"pointer",fontSize:13}}>🔁</button>
+              <button onClick={()=>marcar(p)} title={i.contatado?"Desfazer":"Marcar como contatado"} style={{background:i.contatado?S.card2:"#10B98122",border:"1px solid #10B981",color:"#10B981",borderRadius:8,padding:"6px 9px",cursor:"pointer",fontSize:13,fontWeight:700}}>{i.contatado?"↺":"✓"}</button>
+            </div>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -2046,6 +2202,13 @@ export default function App() {
   const [pedSel, setPedSel] = useState(null);
   const [loading, setLoading] = useState(true);
   const [aba, setAba] = useState("baldinhos");
+  const [repetir, setRepetir] = useState(null);
+  const repetirPedido = (p) => {
+    const {id, entradas, rastreio, rastreioEventos, rastreioEtapa, rastreioAtualizado, statusEnvio, frete, criadoEm, nfe, nfeRef, nfeStatus, ...resto} = p;
+    const kits = p.kits.map((k,i)=>i===0?{...k, recompra:{...(k.recompra||{}), contatado:""}}:k);
+    setRepetir({...resto, kits, dataPedido:hoje(), dataEnvio:"", entradas:[], statusEnvio:"aguardando"});
+    setAba("copos"); setTela("pedidos"); setSubTela("novo");
+  };
   const pedSelRef = useRef(null);
 
   useEffect(()=>{ carregarDados().then(p=>{setPedidos(p);setLoading(false);}); },[]);
@@ -2121,9 +2284,9 @@ export default function App() {
 
   const pedidoAtivo = pedSel || pedSelRef.current;
 
-  if(subTela==="novo") return <FormPedido usuario={usuario} tipo={aba} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
+  if(subTela==="novo") return <FormPedido usuario={usuario} tipo={aba} onSalvar={(p)=>{setRepetir(null);onSalvarPedido(p);}} onCancelar={()=>{setRepetir(null);setSubTela(null);}} pedidoInicial={repetir||undefined}/>;
   if(subTela==="editar"&&pedidoAtivo) return <FormPedido usuario={usuario} pedidoInicial={pedidoAtivo} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
-  if(subTela==="detalhe"&&pedidoAtivo) return <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario}/>;
+  if(subTela==="detalhe"&&pedidoAtivo) return <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario} todos={pedidos}/>;
 
   return (
     <div style={{background:S.bg,minHeight:"100vh",maxWidth:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
@@ -2158,6 +2321,7 @@ export default function App() {
                     return <button key={t.v} onClick={()=>setAba(t.v)} style={{flex:1,background:aba===t.v?S.verde:"none",color:aba===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}{n>0&&<span style={{fontSize:11,marginLeft:6,opacity:0.8}}>({n})</span>}</button>;
                   })}
                 </div>
+                {aba==="copos"&&<PainelRecompra pedidos={pedidos} onAtualizar={onAtualizar} onSelecionar={p=>{setPedSel(p);setSubTela("detalhe");}} onRepetir={repetirPedido}/>}
                 <ListaPedidos key={aba} tipo={aba} pedidos={pedidos} usuario={usuario} onSelecionar={p=>{setPedSel(p);setSubTela("detalhe");}}/>
               </>
             )}
