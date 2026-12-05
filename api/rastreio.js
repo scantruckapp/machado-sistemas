@@ -246,13 +246,17 @@ async function lembreteRecompra(teste) {
     if (!(p.kits || []).some((k) => k.cat === 'copo')) continue;
     (grupos[chaveCli(p)] = grupos[chaveCli(p)] || []).push(p);
   }
-  const chamar = Object.values(grupos).map((g) => { g.sort((a, b) => String(a.data_pedido).localeCompare(String(b.data_pedido))); const p = g[g.length - 1]; return { p, i: infoRecompra(p, hojeIso, g) }; })
-    .filter((x) => x.i && x.i.agir <= hojeIso)
-    .sort((a, b) => a.i.agir.localeCompare(b.i.agir));
-  if (!chamar.length) return { recompra: 'nenhum cliente para chamar hoje' };
+  // Avisa 3 vezes por cliente: 1 dia antes do prazo, no dia e 1 dia depois
   const fmt = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
-  const listaTxt = chamar.map((x) => `${x.p.cliente} (acaba ~${fmt(x.i.acaba)})`).join('; ');
-  const params = ['Felipe', `${chamar.length} cliente(s) de copos para chamar hoje: ${listaTxt}`];
+  const chamar = Object.values(grupos).map((g) => { g.sort((a, b) => String(a.data_pedido).localeCompare(String(b.data_pedido))); const p = g[g.length - 1]; return { p, i: infoRecompra(p, hojeIso, g) }; })
+    .filter((x) => x.i)
+    .map((x) => ({ ...x, d: Math.round((dia(x.i.agir) - dia(hojeIso)) / 864e5) }))
+    .filter((x) => x.d >= -1 && x.d <= 1)
+    .sort((a, b) => a.d - b.d);
+  if (!chamar.length) return { recompra: 'nenhum cliente no prazo de aviso hoje' };
+  const quando = { 1: 'prazo AMANHÃ', 0: 'prazo HOJE', '-1': 'prazo venceu ONTEM, ligue já' };
+  const listaTxt = chamar.map((x) => `${x.p.cliente} (${quando[x.d]}; copos acabam ~${fmt(x.i.acaba)})`).join('; ');
+  const params = ['Felipe', `Recompra de copos: ${listaTxt}`];
   if (teste) return { recompra: params[1], para: destino, teste: true };
   const r = await fetch(`${GRAPH}/${env('WHATSAPP_PHONE_ID')}/messages`, {
     method: 'POST',
