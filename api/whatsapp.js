@@ -116,7 +116,9 @@ async function webhook(ev) {
     for (const id of ids) await sb(`/crm_mensagens?msg_id=eq.${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ status: m.status }) }).catch(() => {});
     return 'status';
   }
-  return 'ignorado:' + tipo;
+  // Qualquer outro evento (ex: histórico da coexistência) é guardado inteiro para não perder nada
+  await sb('/crm_eventos', { method: 'POST', body: JSON.stringify({ tipo, raw: ev }) }).catch(() => {});
+  return 'guardado:' + tipo;
 }
 
 // ── Envio pelo sistema ─────────────────────────────────────────────────────
@@ -150,7 +152,9 @@ export default async function handler(req, res) {
     if (!SENHA() || req.query.chave !== SENHA()) return res.status(401).json({ mensagem: 'Chave inválida.' });
     if (req.method !== 'POST') return res.status(200).json({ ok: true, info: 'Webhook do CRM ativo.' });
     const ev = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-    const r = await webhook(ev);
+    let r;
+    try { r = await webhook(ev); }
+    catch (e) { await sb('/crm_eventos', { method: 'POST', body: JSON.stringify({ tipo: 'erro:' + (ev?.type || ''), raw: { erro: e.message, ev } }) }).catch(() => {}); throw e; }
     return res.status(200).json({ ok: true, r });
   } catch (err) {
     return res.status(500).json({ mensagem: err.message });
