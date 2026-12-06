@@ -1594,6 +1594,12 @@ const quando = (iso) => {
 const janelaAberta = (lead) => lead?.ultima_entrada && (Date.now()-new Date(lead.ultima_entrada).getTime()) < 24*3600e3;
 
 const TEMP = {quente:{c:"#EF4444",l:"🔥 Quente"},morno:{c:"#F59E0B",l:"🌤️ Morno"},frio:{c:"#3B82F6",l:"🧊 Frio"}};
+function useLargo(min=1000){
+  const [l,setL]=useState(typeof window!=="undefined"&&window.innerWidth>=min);
+  useEffect(()=>{ const f=()=>setL(window.innerWidth>=min); window.addEventListener("resize",f); return ()=>window.removeEventListener("resize",f); },[min]);
+  return l;
+}
+
 function CartaoIA({ia, aberta, setAberta, analisando, onAnalisar, onUsar, onAplicar, etapaAtual}) {
   const t = TEMP[ia?.temperatura];
   return (
@@ -1815,7 +1821,9 @@ function CRM({usuario, onCriarPedido}) {
   };
   useEffect(()=>{ carregar(); const t=setInterval(carregar,15000); return ()=>clearInterval(t); },[]);
 
-  if(sel) return <LeadDetalhe lead={leads.find(l=>l.telefone===sel)||{telefone:sel}} usuario={usuario}
+  const largo = useLargo();
+  const split = largo && modo==="conversas";
+  if(sel && !split) return <LeadDetalhe lead={leads.find(l=>l.telefone===sel)||{telefone:sel}} usuario={usuario}
     onVoltar={()=>{setSel(null);carregar();}} onSalvo={carregar} onCriarPedido={onCriarPedido}/>;
 
   const q = busca.trim().toLowerCase();
@@ -1841,10 +1849,12 @@ function CRM({usuario, onCriarPedido}) {
       {carregando&&<div style={{textAlign:"center",color:S.dim,padding:30}}>Carregando…</div>}
       {!carregando&&!erro&&leads.length===0&&<Card><div style={{color:S.dim,fontSize:13,textAlign:"center"}}>Nenhuma conversa ainda. Assim que o webhook da YCloud estiver ligado, cada mensagem nova do 99966-8902 aparece aqui sozinha.</div></Card>}
 
+      <div style={split?{display:"grid",gridTemplateColumns:"380px 1fr",gap:16,alignItems:"start"}:{}}>
+      <div style={split?{height:"calc(100vh - 300px)",overflowY:"auto",paddingRight:4}:{}}>
       {modo==="conversas" && lista.map(l=>{
         const e = etapaDe(l.etapa);
         return (
-          <div key={l.telefone} onClick={()=>setSel(l.telefone)} style={{background:S.card,borderRadius:12,padding:"12px 14px",marginBottom:8,cursor:"pointer",border:"1px solid "+(l.nao_lidas?S.verde:S.borda),display:"flex",gap:12,alignItems:"center"}}>
+          <div key={l.telefone} onClick={()=>setSel(l.telefone)} style={{background:sel===l.telefone?"#1F2937":S.card,borderRadius:12,padding:"12px 14px",marginBottom:8,cursor:"pointer",border:"1px solid "+(sel===l.telefone?"#7C3AED":l.nao_lidas?S.verde:S.borda),display:"flex",gap:12,alignItems:"center"}}>
             <div style={{width:42,height:42,borderRadius:"50%",background:e.c+"33",color:e.c,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:16,flexShrink:0}}>{(l.nome||"?").trim()[0]?.toUpperCase()||"?"}</div>
             <div style={{flex:1,minWidth:0}}>
               <div style={{display:"flex",justifyContent:"space-between",gap:8}}>
@@ -1861,6 +1871,15 @@ function CRM({usuario, onCriarPedido}) {
         );
       })}
 
+      </div>
+      {split && (
+        <div style={{height:"calc(100vh - 300px)",overflowY:"auto",background:S.bg,border:"1px solid "+S.borda,borderRadius:12,position:"relative"}}>
+          {sel ? <LeadDetalhe key={sel} painel lead={leads.find(l=>l.telefone===sel)||{telefone:sel}} usuario={usuario}
+                   onVoltar={()=>{setSel(null);carregar();}} onSalvo={carregar} onCriarPedido={onCriarPedido}/>
+               : <div style={{height:"100%",display:"flex",alignItems:"center",justifyContent:"center",color:S.dim,fontSize:14}}>👈 Escolha uma conversa</div>}
+        </div>
+      )}
+      </div>
       {modo==="ia" && <PainelIA/>}
       {modo==="funil" && ETAPAS.map(e=>{
         const g = lista.filter(l=>(l.etapa||"novo")===e.v);
@@ -1889,7 +1908,7 @@ function CRM({usuario, onCriarPedido}) {
   );
 }
 
-function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
+function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido, painel}) {
   const [f, setF] = useState({nome:lead.nome||"",loja:lead.loja||"",cidade:lead.cidade||"",interesse:lead.interesse||"copos",etapa:lead.etapa||"novo",
     vendedor:lead.vendedor||usuario.nome||"",valor:lead.valor||"",proxima_acao:lead.proxima_acao||"",proxima_data:lead.proxima_data||"",notas:lead.notas||"",motivo_perda:lead.motivo_perda||""});
   const [msgs, setMsgs] = useState([]);
@@ -1959,7 +1978,7 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
   const e = etapaDe(f.etapa);
 
   return (
-    <div style={{maxWidth:600,margin:"0 auto"}}>
+    <div style={painel?{minHeight:"100%",display:"flex",flexDirection:"column"}:{maxWidth:600,margin:"0 auto"}}>
       <div style={{background:S.card,padding:"12px 16px",display:"flex",alignItems:"center",gap:10,position:"sticky",top:0,zIndex:40,borderBottom:"1px solid "+S.borda}}>
         <button onClick={onVoltar} style={{background:"none",border:"none",color:S.txt,fontSize:22,cursor:"pointer"}}>←</button>
         <div style={{flex:1,minWidth:0}}>
@@ -1976,7 +1995,7 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
       </div>
 
       {aba==="conversa" ? (
-        <div style={{padding:"0 16px 150px"}}>
+        <div style={{padding:painel?"0 16px 0":"0 16px 150px",flex:painel?1:undefined,display:painel?"flex":undefined,flexDirection:"column"}}>
           <CartaoIA ia={ia} aberta={iaAberta} setAberta={setIaAberta} analisando={analisando} onAnalisar={analisar}
             onUsar={(t)=>setTexto(t)} onAplicar={aplicarIa} etapaAtual={f.etapa}/>
           {msgs.length===0&&<div style={{color:S.dim,textAlign:"center",fontSize:13,padding:30}}>Sem mensagens registradas ainda.</div>}
@@ -1994,7 +2013,8 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
             );
           })}
           <div ref={fim}/>
-          <div style={{position:"fixed",bottom:64,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.bg,padding:"8px 16px",boxSizing:"border-box",borderTop:"1px solid "+S.borda}}>
+          {painel&&<div style={{flex:1}}/>}
+          <div style={painel?{position:"sticky",bottom:0,background:S.bg,padding:"8px 0 12px",borderTop:"1px solid "+S.borda,marginTop:8}:{position:"fixed",bottom:64,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.bg,padding:"8px 16px",boxSizing:"border-box",borderTop:"1px solid "+S.borda}}>
             {!aberta&&<div style={{fontSize:11,color:"#F59E0B",marginBottom:6}}>⚠️ O cliente não manda mensagem há mais de 24h. Pela regra do WhatsApp, só dá para responder pelo app do celular (ou esperar ele escrever).</div>}
             <div style={{display:"flex",gap:8}}>
               <textarea value={texto} onChange={ev=>setTexto(ev.target.value)} rows={2} placeholder="Escreva a mensagem…"
@@ -2661,6 +2681,7 @@ function NfeAvulsa() {
 
 // ── APP ───────────────────────────────────────────────────────────────────────
 export default function App() {
+  const largoApp = useLargo();
   const [usuario, setUsuario] = useState(null);
   const [pedidos, setPedidos] = useState([]);
   const [tela, setTela] = useState("pedidos");
@@ -2755,7 +2776,7 @@ export default function App() {
   if(subTela==="detalhe"&&pedidoAtivo) return <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario} todos={pedidos}/>;
 
   return (
-    <div style={{background:S.bg,minHeight:"100vh",maxWidth:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
+    <div style={{background:S.bg,minHeight:"100vh",maxWidth:largoApp&&tela==="crm"?1400:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
       <div style={{background:S.card,padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,zIndex:50,borderBottom:"1px solid "+S.borda}}>
         <div style={{display:"flex",alignItems:"center",gap:10}}>
           <span style={{fontSize:26}}>🪣</span>
@@ -2803,7 +2824,7 @@ export default function App() {
         )}
       </div>
 
-      <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.card,borderTop:"1px solid "+S.borda,display:"flex",zIndex:50}}>
+      <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:largoApp&&tela==="crm"?1400:600,background:S.card,borderTop:"1px solid "+S.borda,display:"flex",zIndex:50}}>
         {[
           {id:"pedidos",icon:"📦",l:"Pedidos"},
           {id:"crm",icon:"💬",l:"CRM"},
