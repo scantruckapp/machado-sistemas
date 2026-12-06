@@ -293,14 +293,18 @@ const sfin = (p) => {
 };
 
 // ESTILOS BASE
+// Paleta igual ao site (machadosistemas.com.br)
 const S = {
-  bg: "#0D1117", card: "#1E2530", card2: "#141A22",
-  verde: "#00C896", txt: "#F1F5F9", sub: "#9CA3AF", dim: "#6B7280",
-  borda: "#2D3748",
+  bg: "#0A1640", card: "#12245E", card2: "#0D1B4F",
+  verde: "#1F6BFF",            // cor principal (azul da marca) — nome mantido por compatibilidade
+  ciano: "#3FD0FF", rosa: "#FF2E93", laranja: "#FF8A00",
+  grad: "linear-gradient(90deg,#1F6BFF,#3FD0FF)",
+  txt: "#EEF3FF", sub: "#A9B7DA", dim: "#7C8BB8",
+  borda: "#22367A",
 };
 
 const Card = ({children, style={}}) => (
-  <div style={{background:S.card, borderRadius:16, padding:18, marginBottom:14, ...style}}>{children}</div>
+  <div style={{background:"linear-gradient(180deg,#14296A,#10225A)", border:"1px solid "+S.borda, borderRadius:16, padding:18, marginBottom:14, ...style}}>{children}</div>
 );
 
 const Badge = ({label, cor}) => (
@@ -309,8 +313,8 @@ const Badge = ({label, cor}) => (
 
 const Btn = ({children, onClick, v="primary", sz="md", full=false, disabled=false}) => {
   const cores = {
-    primary:{bg:S.verde,color:"#0D1117"},
-    secondary:{bg:"#2D3748",color:S.txt},
+    primary:{bg:S.grad,color:"#fff"},
+    secondary:{bg:"#1B3277",color:S.txt},
     danger:{bg:"#EF444422",color:"#EF4444"},
     ghost:{bg:"transparent",color:S.sub},
   };
@@ -707,7 +711,7 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
         <Card>
           <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>{ed.id?"💰 Adicionar novo pagamento":"💰 Entrada (pagamento inicial)"}</div>
           {ed.id&&<div style={{fontSize:12,color:S.dim,marginBottom:10}}>Já recebido: <b style={{color:"#10B981"}}>{fmt((ed.entradas||[]).reduce((t,e)=>t+(e.valor||0),0))}</b>. O valor digitado aqui é <b>somado</b>. Para corrigir ou apagar um pagamento já lançado, use o ✏️ ou 🗑️ na tela do pedido.</div>}
-          <label style={{display:"block",background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer",marginBottom:10}}>
+          <label style={{display:"block",background:"#1F6BFF14",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer",marginBottom:10}}>
             <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
               const f=e.target.files[0];
               if(f){setComprovante(f);analisarComprovante(f);}
@@ -737,7 +741,7 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
           </div>
           {mostrarFiscal&&(
             <>
-              <div style={{background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:12,padding:14,marginBottom:14}}>
+              <div style={{background:"#1F6BFF14",border:"2px dashed "+S.verde,borderRadius:12,padding:14,marginBottom:14}}>
                 <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>📋 Colar dados do WhatsApp</div>
                 <textarea
                   value={txtWhatsForm}
@@ -1092,7 +1096,7 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
 
           <div style={{marginTop:16,background:S.card2,borderRadius:12,padding:14,border:"1px solid "+S.borda}}>
             <div style={{fontSize:13,color:S.sub,marginBottom:10,fontWeight:700}}>📎 Registrar pagamento</div>
-            <label style={{display:"block",background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer",marginBottom:10}}>
+            <label style={{display:"block",background:"#1F6BFF14",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer",marginBottom:10}}>
               <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
                 const f=e.target.files[0];
                 if(f){setComprovante(f);analisarComprovante(f);}
@@ -1125,7 +1129,7 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
                 opts={Object.entries(STATUS_ENV).map(([v,l])=>({v,l:l.label}))}/>
               <div style={{marginBottom:13}}>
                 <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>Comprovante de frete</div>
-                <label style={{display:"block",background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer"}}>
+                <label style={{display:"block",background:"#1F6BFF14",border:"2px dashed "+S.verde,borderRadius:10,padding:14,textAlign:"center",cursor:"pointer"}}>
                   <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{
                     const f=e.target.files[0];
                     if(f){setCompFrete(f);analisarCompFrete(f);}
@@ -1257,7 +1261,7 @@ function DetalhePedido({pedido, onVoltar, onAtualizar, onEditar, onDeletar, usua
 
           {editFiscal && (
             <>
-              <div style={{background:"#00C89611",border:"2px dashed "+S.verde,borderRadius:12,padding:14,marginBottom:14}}>
+              <div style={{background:"#1F6BFF14",border:"2px dashed "+S.verde,borderRadius:12,padding:14,marginBottom:14}}>
                 <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:8,textTransform:"uppercase",letterSpacing:1}}>📋 Colar dados do WhatsApp</div>
                 <textarea
                   value={txtWhats}
@@ -1466,23 +1470,23 @@ function NfeEmissor({pedido, onAtualizar}) {
   const emAndamento = statusNfe==="processando_autorizacao";
   const podeEmitir = !autorizada && !emAndamento;
   const devAtiva = statusDev==="autorizado"||statusDev==="processando_autorizacao";
-  const corStatus = {autorizado:"#00C896",cancelado:"#F87171",erro_autorizacao:"#F87171",processando_autorizacao:"#FBBF24"};
+  const corStatus = {autorizado:"#10B981",cancelado:"#F87171",erro_autorizacao:"#F87171",processando_autorizacao:"#FBBF24"};
   const nomeStatus = {autorizado:"Autorizada",cancelado:"Cancelada",erro_autorizacao:"Recusada pela SEFAZ",processando_autorizacao:"Processando..."};
   const btn = (bg,cor)=>({background:bg,color:cor,border:"none",borderRadius:12,padding:"11px 14px",fontWeight:700,fontSize:13,cursor:emitindo?"not-allowed":"pointer",opacity:emitindo?0.7:1});
 
   return (
     <div style={{padding:"0 16px 16px"}}>
       <div style={{background:"#1E2530",borderRadius:16,padding:18,border:"1px solid #2D3748"}}>
-        <div style={{fontSize:12,fontWeight:700,color:"#00C896",marginBottom:14,textTransform:"uppercase",letterSpacing:1}}>🧾 Nota Fiscal</div>
+        <div style={{fontSize:12,fontWeight:700,color:"#10B981",marginBottom:14,textTransform:"uppercase",letterSpacing:1}}>🧾 Nota Fiscal</div>
         {statusNfe&&(
-          <div style={{background:(corStatus[statusNfe]||"#00C896")+"11",border:"1px solid "+(corStatus[statusNfe]||"#00C896"),borderRadius:10,padding:12,marginBottom:14}}>
+          <div style={{background:(corStatus[statusNfe]||"#10B981")+"11",border:"1px solid "+(corStatus[statusNfe]||"#10B981"),borderRadius:10,padding:12,marginBottom:14}}>
             <div style={{fontSize:13,color:"#9CA3AF",marginBottom:4}}>Status:</div>
-            <div style={{fontSize:14,fontWeight:700,color:corStatus[statusNfe]||"#00C896"}}>{nomeStatus[statusNfe]||statusNfe}</div>
+            <div style={{fontSize:14,fontWeight:700,color:corStatus[statusNfe]||"#10B981"}}>{nomeStatus[statusNfe]||statusNfe}</div>
             {linkNfe&&<a href={linkNfe} target="_blank" rel="noreferrer" style={{fontSize:13,color:"#3B82F6",display:"block",marginTop:8}}>📄 Ver DANFE</a>}
           </div>
         )}
         <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
-          {podeEmitir&&<button onClick={emitirNfe} disabled={emitindo} style={{...btn("#00C896","#0D1117"),flex:1,padding:"12px 0",fontSize:14}}>{emitindo?"⏳ Aguarde...":"🧾 Emitir NF-e"}</button>}
+          {podeEmitir&&<button onClick={emitirNfe} disabled={emitindo} style={{...btn("#1F6BFF","#fff"),flex:1,padding:"12px 0",fontSize:14}}>{emitindo?"⏳ Aguarde...":"🧾 Emitir NF-e"}</button>}
           {statusNfe&&<button onClick={consultarNfe} disabled={emitindo} style={btn("#2D3748","#F1F5F9")}>🔄</button>}
         </div>
         {autorizada&&(
@@ -1517,7 +1521,7 @@ function NfeEmissor({pedido, onAtualizar}) {
 const ETAPA_RASTREIO = {
   postado:{l:"Postado",c:"#60A5FA",i:"📦"}, transito:{l:"Em trânsito",c:"#FBBF24",i:"🚚"},
   saiu_entrega:{l:"Saiu para entrega",c:"#F59E0B",i:"🛵"}, retirada:{l:"Aguardando retirada",c:"#F472B6",i:"📬"},
-  entregue:{l:"Entregue",c:"#00C896",i:"✅"}, problema:{l:"Problema na entrega",c:"#F87171",i:"⚠️"},
+  entregue:{l:"Entregue",c:"#10B981",i:"✅"}, problema:{l:"Problema na entrega",c:"#F87171",i:"⚠️"},
 };
 function RastreioTimeline({pedido, onAtualizar}) {
   const [eventos, setEventos] = useState(pedido.rastreioEventos||[]);
@@ -1622,7 +1626,7 @@ function CartaoIA({ia, aberta, setAberta, analisando, onAnalisar, onUsar, onApli
               <div style={{fontSize:11,color:S.dim,marginBottom:4}}>RESPOSTA SUGERIDA {ia.simples?"· ✅ simples":""}</div>
               <div style={{whiteSpace:"pre-wrap"}}>{ia.sugestao_resposta}</div>
               <div style={{display:"flex",gap:6,marginTop:8}}>
-                <button onClick={()=>onUsar(ia.sugestao_resposta)} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:8,padding:"6px 10px",fontSize:12,fontWeight:800,cursor:"pointer"}}>✏️ Usar e editar</button>
+                <button onClick={()=>onUsar(ia.sugestao_resposta)} style={{background:S.verde,color:"#fff",border:"none",borderRadius:8,padding:"6px 10px",fontSize:12,fontWeight:800,cursor:"pointer"}}>✏️ Usar e editar</button>
                 <button onClick={()=>navigator.clipboard?.writeText(ia.sugestao_resposta)} style={{background:"none",color:S.sub,border:"1px solid "+S.borda,borderRadius:8,padding:"6px 10px",fontSize:12,cursor:"pointer"}}>📋 Copiar</button>
               </div>
             </div>
@@ -1835,7 +1839,7 @@ function CRM({usuario, onCriarPedido}) {
     <div style={{padding:16}}>
       <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,marginBottom:12}}>
         {[{v:"conversas",l:`💬 Conversas${naoLidas?` (${naoLidas})`:""}`},{v:"funil",l:"📊 Funil"},{v:"ia",l:"🤖 IA"}].map(t=>(
-          <button key={t.v} onClick={()=>setModo(t.v)} style={{flex:1,background:modo===t.v?S.verde:"none",color:modo===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
+          <button key={t.v} onClick={()=>setModo(t.v)} style={{flex:1,background:modo===t.v?S.verde:"none",color:modo===t.v?"#fff":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
         ))}
       </div>
       {erro&&<Card><div style={{color:"#F59E0B",fontSize:13}}>⚠️ {erro}</div></Card>}
@@ -1863,7 +1867,7 @@ function CRM({usuario, onCriarPedido}) {
               </div>
               <div style={{display:"flex",justifyContent:"space-between",gap:8,marginTop:3}}>
                 <span style={{fontSize:13,color:S.sub,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.ultima_msg||"—"}</span>
-                {l.nao_lidas>0&&<span style={{background:S.verde,color:"#0D1117",borderRadius:999,fontSize:11,fontWeight:800,padding:"1px 7px",flexShrink:0}}>{l.nao_lidas}</span>}
+                {l.nao_lidas>0&&<span style={{background:S.verde,color:"#fff",borderRadius:999,fontSize:11,fontWeight:800,padding:"1px 7px",flexShrink:0}}>{l.nao_lidas}</span>}
               </div>
               <div style={{fontSize:11,color:e.c,marginTop:3}}>{e.l}{l.vendedor?` · ${l.vendedor}`:""}{TEMP[l.ia?.temperatura]?<span style={{color:TEMP[l.ia.temperatura].c}}> · {TEMP[l.ia.temperatura].l}</span>:null}{l.ia?.aguardando==="nos"&&!(l.ultima_msg||"").startsWith("Você:")?<span style={{color:"#F59E0B"}}> · ⏳ esperando resposta</span>:null}</div>
             </div>
@@ -1873,7 +1877,7 @@ function CRM({usuario, onCriarPedido}) {
 
       </div>
       {split && (
-        <div style={{height:"calc(100vh - 300px)",overflowY:"auto",background:S.bg,border:"1px solid "+S.borda,borderRadius:12,position:"relative"}}>
+        <div style={{height:"calc(100vh - 300px)",overflow:"hidden",background:S.bg,border:"1px solid "+S.borda,borderRadius:16,position:"relative"}}>
           {sel ? <LeadDetalhe key={sel} painel lead={leads.find(l=>l.telefone===sel)||{telefone:sel}} usuario={usuario}
                    onVoltar={()=>{setSel(null);carregar();}} onSalvo={carregar} onCriarPedido={onCriarPedido}/>
                : <div style={{height:"100%",display:"flex",alignItems:"center",justifyContent:"center",color:S.dim,fontSize:14}}>👈 Escolha uma conversa</div>}
@@ -1909,6 +1913,7 @@ function CRM({usuario, onCriarPedido}) {
 }
 
 function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido, painel}) {
+  const largo3 = useLargo(1300);
   const [f, setF] = useState({nome:lead.nome||"",loja:lead.loja||"",cidade:lead.cidade||"",interesse:lead.interesse||"copos",etapa:lead.etapa||"novo",
     vendedor:lead.vendedor||usuario.nome||"",valor:lead.valor||"",proxima_acao:lead.proxima_acao||"",proxima_data:lead.proxima_data||"",notas:lead.notas||"",motivo_perda:lead.motivo_perda||""});
   const [msgs, setMsgs] = useState([]);
@@ -1977,7 +1982,10 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido, painel}) 
   const aberta = janelaAberta(lead);
   const e = etapaDe(f.etapa);
 
-  return (
+  const tres = painel && largo3;
+  const cartao = <CartaoIA ia={ia} aberta={tres?true:iaAberta} setAberta={setIaAberta} analisando={analisando} onAnalisar={analisar}
+            onUsar={(t)=>setTexto(t)} onAplicar={aplicarIa} etapaAtual={f.etapa}/>;
+  const conteudo = (
     <div style={painel?{minHeight:"100%",display:"flex",flexDirection:"column"}:{maxWidth:600,margin:"0 auto"}}>
       <div style={{background:S.card,padding:"12px 16px",display:"flex",alignItems:"center",gap:10,position:"sticky",top:0,zIndex:40,borderBottom:"1px solid "+S.borda}}>
         <button onClick={onVoltar} style={{background:"none",border:"none",color:S.txt,fontSize:22,cursor:"pointer"}}>←</button>
@@ -1990,22 +1998,21 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido, painel}) 
 
       <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,margin:"12px 16px"}}>
         {[{v:"conversa",l:"Conversa"},{v:"dados",l:"Dados do lead"}].map(t=>(
-          <button key={t.v} onClick={()=>setAba(t.v)} style={{flex:1,background:aba===t.v?S.verde:"none",color:aba===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"9px 0",fontSize:13,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
+          <button key={t.v} onClick={()=>setAba(t.v)} style={{flex:1,background:aba===t.v?S.verde:"none",color:aba===t.v?"#fff":S.sub,border:"none",borderRadius:9,padding:"9px 0",fontSize:13,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
         ))}
       </div>
 
       {aba==="conversa" ? (
         <div style={{padding:painel?"0 16px 0":"0 16px 150px",flex:painel?1:undefined,display:painel?"flex":undefined,flexDirection:"column"}}>
-          <CartaoIA ia={ia} aberta={iaAberta} setAberta={setIaAberta} analisando={analisando} onAnalisar={analisar}
-            onUsar={(t)=>setTexto(t)} onAplicar={aplicarIa} etapaAtual={f.etapa}/>
+          {!tres && cartao}
           {msgs.length===0&&<div style={{color:S.dim,textAlign:"center",fontSize:13,padding:30}}>Sem mensagens registradas ainda.</div>}
           {msgs.map(m=>{
             const eu = m.direcao==="saida";
             return (
               <div key={m.id} style={{display:"flex",justifyContent:eu?"flex-end":"flex-start",marginBottom:6}}>
-                <div style={{maxWidth:"80%",background:eu?"#065F46":S.card,color:S.txt,borderRadius:12,padding:"8px 11px",fontSize:14,whiteSpace:"pre-wrap",wordBreak:"break-word",border:"1px solid "+(eu?"#065F46":S.borda)}}>
+                <div style={{maxWidth:"80%",background:eu?"linear-gradient(135deg,#1F6BFF,#2F8BFF)":S.card,color:S.txt,borderRadius:12,padding:"8px 11px",fontSize:14,whiteSpace:"pre-wrap",wordBreak:"break-word",border:"1px solid "+(eu?"#1F6BFF":S.borda)}}>
                   {m.texto}
-                  <div style={{fontSize:10,color:eu?"#A7F3D0":S.dim,textAlign:"right",marginTop:3}}>
+                  <div style={{fontSize:10,color:eu?"#DCE6FF":S.dim,textAlign:"right",marginTop:3}}>
                     {eu?(m.origem==="app"?"📱 celular":m.origem==="importado"?"📥 histórico":`🖥️ ${m.usuario||"sistema"}`)+" · ":""}{new Date(m.criado_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}{eu&&m.status?` · ${({sent:"✓",delivered:"✓✓",read:"✓✓ lida",failed:"⚠️ falhou"})[m.status]||m.status}`:""}
                   </div>
                 </div>
@@ -2014,12 +2021,12 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido, painel}) 
           })}
           <div ref={fim}/>
           {painel&&<div style={{flex:1}}/>}
-          <div style={painel?{position:"sticky",bottom:0,background:S.bg,padding:"8px 0 12px",borderTop:"1px solid "+S.borda,marginTop:8}:{position:"fixed",bottom:64,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.bg,padding:"8px 16px",boxSizing:"border-box",borderTop:"1px solid "+S.borda}}>
+          <div style={painel?{position:"sticky",bottom:0,background:S.bg,padding:"8px 0 12px",borderTop:"1px solid "+S.borda,marginTop:8}:{position:"fixed",bottom:88,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.bg,padding:"8px 16px",boxSizing:"border-box",borderTop:"1px solid "+S.borda}}>
             {!aberta&&<div style={{fontSize:11,color:"#F59E0B",marginBottom:6}}>⚠️ O cliente não manda mensagem há mais de 24h. Pela regra do WhatsApp, só dá para responder pelo app do celular (ou esperar ele escrever).</div>}
             <div style={{display:"flex",gap:8}}>
               <textarea value={texto} onChange={ev=>setTexto(ev.target.value)} rows={2} placeholder="Escreva a mensagem…"
                 style={{flex:1,background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"9px 12px",color:S.txt,fontSize:14,resize:"none",outline:"none",fontFamily:"inherit"}}/>
-              <button onClick={enviar} disabled={enviando||!texto.trim()} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:10,padding:"0 16px",fontWeight:800,cursor:"pointer",opacity:enviando||!texto.trim()?0.5:1}}>{enviando?"…":"Enviar"}</button>
+              <button onClick={enviar} disabled={enviando||!texto.trim()} style={{background:S.verde,color:"#fff",border:"none",borderRadius:10,padding:"0 16px",fontWeight:800,cursor:"pointer",opacity:enviando||!texto.trim()?0.5:1}}>{enviando?"…":"Enviar"}</button>
             </div>
           </div>
         </div>
@@ -2054,6 +2061,16 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido, painel}) 
       )}
     </div>
   );
+  if(!painel) return conteudo;
+  return (
+    <div style={{display:"grid",gridTemplateColumns:tres?"1fr 340px":"1fr",height:"100%"}}>
+      <div style={{overflowY:"auto",height:"100%"}}>{conteudo}</div>
+      {tres&&<aside style={{borderLeft:"1px solid "+S.borda,overflowY:"auto",height:"100%",padding:14,background:"#0B1748",boxSizing:"border-box"}}>
+        <div style={{fontSize:11,letterSpacing:1,textTransform:"uppercase",color:S.ciano,fontWeight:800,marginBottom:10}}>🤖 Assistente IA</div>
+        {cartao}
+      </aside>}
+    </div>
+  );
 }
 
 // ── Painel de recompra (aba Copos) ──
@@ -2081,7 +2098,7 @@ function PainelRecompra({pedidos, onAtualizar, onSelecionar, onRepetir}) {
   return (
     <div style={{margin:"0 16px 12px",background:S.card,borderRadius:14,border:"1px solid "+(urg.length?"#EF4444":S.borda),overflow:"hidden"}}>
       <button onClick={()=>setAberto(!aberto)} style={{width:"100%",background:"none",border:"none",padding:"12px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",color:S.txt}}>
-        <span style={{fontWeight:800,fontSize:14}}>🔔 Recompra {urg.length>0&&<span style={{background:"#EF4444",color:"#fff",borderRadius:999,padding:"2px 8px",fontSize:12,marginLeft:6}}>{urg.length} ligar hoje</span>}{sem.length>0&&<span style={{background:"#F59E0B",color:"#0D1117",borderRadius:999,padding:"2px 8px",fontSize:12,marginLeft:6}}>{sem.length} esta semana</span>}</span>
+        <span style={{fontWeight:800,fontSize:14}}>🔔 Recompra {urg.length>0&&<span style={{background:"#EF4444",color:"#fff",borderRadius:999,padding:"2px 8px",fontSize:12,marginLeft:6}}>{urg.length} ligar hoje</span>}{sem.length>0&&<span style={{background:"#F59E0B",color:"#fff",borderRadius:999,padding:"2px 8px",fontSize:12,marginLeft:6}}>{sem.length} esta semana</span>}</span>
         <span style={{color:S.dim}}>{aberto?"▲":"▼"}</span>
       </button>
       {aberto&&itens.map(({p,i})=>(
@@ -2150,12 +2167,12 @@ function ListaPedidos({pedidos: todos, usuario, onSelecionar, tipo="baldinhos"})
       <div style={{display:"flex",gap:8,padding:"0 16px 14px",overflowX:"auto",scrollbarWidth:"none"}}>
         {filtros.map(f=>(
           <button key={f.v} onClick={()=>setFiltro(f.v)} style={{
-            background:filtro===f.v?S.verde:S.card, color:filtro===f.v?"#0D1117":S.sub,
+            background:filtro===f.v?S.verde:S.card, color:filtro===f.v?"#fff":S.sub,
             border:"none",borderRadius:20,padding:"7px 14px",fontSize:12,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0,
             display:"flex",alignItems:"center",gap:5,
           }}>
             {f.l}
-            {f.badge>0 && <span style={{background:filtro===f.v?"#0D111788":"#EF444422",color:filtro===f.v?"#0D1117":"#EF4444",borderRadius:10,padding:"1px 6px",fontSize:11}}>{f.badge}</span>}
+            {f.badge>0 && <span style={{background:filtro===f.v?"#ffffff33":"#EF444422",color:filtro===f.v?"#fff":"#EF4444",borderRadius:10,padding:"1px 6px",fontSize:11}}>{f.badge}</span>}
           </button>
         ))}
       </div>
@@ -2277,13 +2294,13 @@ function Dashboard({pedidos: todos, usuario}) {
     <div style={{padding:16}}>
       <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,marginBottom:12}}>
         {[{v:"baldinhos",l:"🪣 Baldinhos"},{v:"copos",l:"🥤 Copos"},{v:"todos",l:"Σ Tudo"}].map(t=>(
-          <button key={t.v} onClick={()=>setTipoRel(t.v)} style={{flex:1,background:tipoRel===t.v?S.verde:"none",color:tipoRel===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"9px 0",fontSize:13,fontWeight:700,cursor:"pointer"}}>{t.l}</button>
+          <button key={t.v} onClick={()=>setTipoRel(t.v)} style={{flex:1,background:tipoRel===t.v?S.verde:"none",color:tipoRel===t.v?"#fff":S.sub,border:"none",borderRadius:9,padding:"9px 0",fontSize:13,fontWeight:700,cursor:"pointer"}}>{t.l}</button>
         ))}
       </div>
       <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap"}}>
         {[{v:"mes",l:"Este mês"},{v:"ano",l:"Este ano"},{v:"tudo",l:"Tudo"},{v:"personalizado",l:"📅 Período"}].map(f=>(
           <button key={f.v} onClick={()=>setPeriodo(f.v)} style={{
-            background:periodo===f.v?S.verde:S.card,color:periodo===f.v?"#0D1117":S.sub,
+            background:periodo===f.v?S.verde:S.card,color:periodo===f.v?"#fff":S.sub,
             border:"none",borderRadius:20,padding:"8px 18px",fontSize:13,fontWeight:700,cursor:"pointer",
           }}>{f.l}</button>
         ))}
@@ -2776,23 +2793,23 @@ export default function App() {
   if(subTela==="detalhe"&&pedidoAtivo) return <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario} todos={pedidos}/>;
 
   return (
-    <div style={{background:S.bg,minHeight:"100vh",maxWidth:largoApp&&tela==="crm"?1400:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
-      <div style={{background:S.card,padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,zIndex:50,borderBottom:"1px solid "+S.borda}}>
+    <div style={{background:"radial-gradient(900px 500px at 85% -10%,#1b3a9e66,transparent),"+S.bg,minHeight:"100vh",maxWidth:largoApp&&tela==="crm"?1400:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
+      <div style={{background:"#0A1640ee",backdropFilter:"blur(10px)",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,zIndex:50,borderBottom:"1px solid "+S.borda}}>
         <div style={{display:"flex",alignItems:"center",gap:10}}>
           <span style={{fontSize:26}}>🪣</span>
           <div>
-            <div style={{fontSize:15,fontWeight:800,color:S.verde,letterSpacing:-0.5}}>MACHADO SISTEMAS</div>
+            <div style={{fontSize:15,fontWeight:900,letterSpacing:-0.3,whiteSpace:"nowrap",background:S.grad,WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>MACHADO SISTEMAS</div>
             <div style={{fontSize:9,color:S.dim,letterSpacing:0}}>v2.2</div>
             <div style={{fontSize:11,color:S.dim}}>Olá, {usuario.nome}! 👋</div>
           </div>
         </div>
         <div style={{display:"flex",gap:8,alignItems:"center"}}>
-          <button onClick={()=>{setTela("pedidos");setSubTela("novo");}} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:10,padding:"8px 16px",fontWeight:700,fontSize:14,cursor:"pointer"}}>+ Novo {aba==="copos"?"🥤":"🪣"}</button>
+          <button onClick={()=>{setTela("pedidos");setSubTela("novo");}} style={{background:S.grad,color:"#fff",border:"none",borderRadius:12,padding:"9px 14px",fontWeight:800,fontSize:14,whiteSpace:"nowrap",cursor:"pointer",boxShadow:"0 6px 18px #1F6BFF55"}}>+ Novo {aba==="copos"?"🥤":"🪣"}</button>
           <button onClick={()=>setUsuario(null)} style={{background:"none",border:"none",color:S.dim,fontSize:20,cursor:"pointer",padding:4}}>⎋</button>
         </div>
       </div>
 
-      <div style={{paddingBottom:80}}>
+      <div style={{paddingBottom:96}}>
         {loading ? (
           <div style={{textAlign:"center",padding:60,color:S.dim}}>
             <div style={{fontSize:40,marginBottom:12}}>⏳</div>
@@ -2805,7 +2822,7 @@ export default function App() {
                 <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,margin:"12px 16px"}}>
                   {[{v:"baldinhos",l:"🪣 Baldinhos"},{v:"copos",l:"🥤 Copos"}].map(t=>{
                     const n = pedidos.filter(p=>(t.v==="copos"?ehCopos(p):!ehCopos(p))&&(p.statusEnvio||"aguardando")==="aguardando").length;
-                    return <button key={t.v} onClick={()=>setAba(t.v)} style={{flex:1,background:aba===t.v?S.verde:"none",color:aba===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}{n>0&&<span style={{fontSize:11,marginLeft:6,opacity:0.8}}>({n})</span>}</button>;
+                    return <button key={t.v} onClick={()=>setAba(t.v)} style={{flex:1,background:aba===t.v?S.verde:"none",color:aba===t.v?"#fff":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}{n>0&&<span style={{fontSize:11,marginLeft:6,opacity:0.8}}>({n})</span>}</button>;
                   })}
                 </div>
                 {aba==="copos"&&<PainelRecompra pedidos={pedidos} onAtualizar={onAtualizar} onSelecionar={p=>{setPedSel(p);setSubTela("detalhe");}} onRepetir={repetirPedido}/>}
@@ -2824,7 +2841,7 @@ export default function App() {
         )}
       </div>
 
-      <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:largoApp&&tela==="crm"?1400:600,background:S.card,borderTop:"1px solid "+S.borda,display:"flex",zIndex:50}}>
+      <div style={{position:"fixed",bottom:12,left:"50%",transform:"translateX(-50%)",width:"calc(100% - 24px)",maxWidth:largoApp&&tela==="crm"?1376:576,background:"#0D1B52f2",backdropFilter:"blur(12px)",border:"1px solid "+S.borda,borderRadius:22,boxShadow:"0 10px 30px #00000066",display:"flex",zIndex:50,padding:"4px 0"}}>
         {[
           {id:"pedidos",icon:"📦",l:"Pedidos"},
           {id:"crm",icon:"💬",l:"CRM"},
@@ -2832,10 +2849,10 @@ export default function App() {
           ...(usuario.role==="admin"?[{id:"nfeavulsa",icon:"🧾",l:"NF-e"}]:[]),
         ].map(n=>(
           <button key={n.id} onClick={()=>setTela(n.id)} style={{
-            flex:1,background:"none",border:"none",padding:"13px 0",cursor:"pointer",
-            color:tela===n.id?S.verde:S.dim,display:"flex",flexDirection:"column",alignItems:"center",gap:3,
+            flex:1,background:"none",border:"none",padding:"8px 0",cursor:"pointer",
+            color:tela===n.id?"#fff":S.dim,display:"flex",flexDirection:"column",alignItems:"center",gap:3,
           }}>
-            <span style={{fontSize:22}}>{n.icon}</span>
+            <span style={{fontSize:21,padding:"2px 14px",borderRadius:12,background:tela===n.id?S.grad:"none",boxShadow:tela===n.id?"0 4px 14px #1F6BFF66":"none"}}>{n.icon}</span>
             <span style={{fontSize:11,fontWeight:700}}>{n.l}</span>
           </button>
         ))}
