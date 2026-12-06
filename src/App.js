@@ -1593,6 +1593,114 @@ const quando = (iso) => {
 };
 const janelaAberta = (lead) => lead?.ultima_entrada && (Date.now()-new Date(lead.ultima_entrada).getTime()) < 24*3600e3;
 
+const TEMP = {quente:{c:"#EF4444",l:"🔥 Quente"},morno:{c:"#F59E0B",l:"🌤️ Morno"},frio:{c:"#3B82F6",l:"🧊 Frio"}};
+function CartaoIA({ia, aberta, setAberta, analisando, onAnalisar, onUsar, onAplicar, etapaAtual}) {
+  const t = TEMP[ia?.temperatura];
+  return (
+    <div style={{background:"#7C3AED14",border:"1px solid #7C3AED66",borderRadius:12,padding:"10px 12px",marginBottom:12}}>
+      <div style={{display:"flex",alignItems:"center",gap:8}}>
+        <span onClick={()=>setAberta(!aberta)} style={{flex:1,fontWeight:800,color:"#C4B5FD",fontSize:13,cursor:"pointer"}}>
+          🤖 IA {t&&<span style={{color:t.c,marginLeft:6}}>{t.l}</span>} <span style={{color:S.dim,fontWeight:400}}>{aberta?"▲":"▼"}</span>
+        </span>
+        <button onClick={onAnalisar} disabled={analisando} style={{background:"#7C3AED",color:"#fff",border:"none",borderRadius:8,padding:"6px 10px",fontSize:12,fontWeight:700,cursor:"pointer",opacity:analisando?0.6:1}}>{analisando?"Analisando…":ia?"↻ Reanalisar":"Analisar conversa"}</button>
+      </div>
+      {aberta && !ia && <div style={{fontSize:12,color:S.sub,marginTop:8}}>A IA lê a conversa e mostra resumo, objeções, próxima ação e uma resposta pronta. Ela também roda sozinha quando o cliente manda mensagem.</div>}
+      {aberta && ia && (
+        <div style={{marginTop:8,fontSize:13,color:S.txt}}>
+          <div style={{color:S.sub,marginBottom:8}}>{ia.resumo}</div>
+          {ia.objecoes?.length>0 && <div style={{marginBottom:6}}>⚠️ <b>Objeções:</b> {ia.objecoes.join(" · ")}</div>}
+          {ia.proxima_acao && <div style={{marginBottom:6}}>➡️ <b>Próxima ação:</b> {ia.proxima_acao}{ia.proxima_data?` (${fmtD(ia.proxima_data)})`:""}</div>}
+          {ia.dica && <div style={{marginBottom:6,color:"#FCD34D"}}>💡 {ia.dica}</div>}
+          {ia.sugestao_resposta && (
+            <div style={{background:S.card,borderRadius:10,padding:"8px 10px",margin:"8px 0",border:"1px solid "+S.borda}}>
+              <div style={{fontSize:11,color:S.dim,marginBottom:4}}>RESPOSTA SUGERIDA {ia.simples?"· ✅ simples":""}</div>
+              <div style={{whiteSpace:"pre-wrap"}}>{ia.sugestao_resposta}</div>
+              <div style={{display:"flex",gap:6,marginTop:8}}>
+                <button onClick={()=>onUsar(ia.sugestao_resposta)} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:8,padding:"6px 10px",fontSize:12,fontWeight:800,cursor:"pointer"}}>✏️ Usar e editar</button>
+                <button onClick={()=>navigator.clipboard?.writeText(ia.sugestao_resposta)} style={{background:"none",color:S.sub,border:"1px solid "+S.borda,borderRadius:8,padding:"6px 10px",fontSize:12,cursor:"pointer"}}>📋 Copiar</button>
+              </div>
+            </div>
+          )}
+          {ia.etapa_sugerida && ia.etapa_sugerida!==etapaAtual && (
+            <button onClick={onAplicar} style={{background:"none",color:"#C4B5FD",border:"1px solid #7C3AED",borderRadius:8,padding:"6px 10px",fontSize:12,cursor:"pointer"}}>Mover para {etapaDe(ia.etapa_sugerida).l} e preencher dados →</button>
+          )}
+          <div style={{fontSize:10,color:S.dim,marginTop:6}}>Analisado {ia.analisado_em?quando(ia.analisado_em):""}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PainelIA() {
+  const [dias, setDias] = useState(7);
+  const [rel, setRel] = useState(null);
+  const [gerando, setGerando] = useState(false);
+  const [base, setBase] = useState("");
+  const [editBase, setEditBase] = useState(false);
+  const [salvo, setSalvo] = useState("");
+  useEffect(()=>{ fetch("/api/ia?acao=base").then(r=>r.json()).then(d=>setBase(d.base||"")).catch(()=>{});
+    try{ const c=JSON.parse(localStorage.getItem("crm_rel")||"null"); if(c) setRel(c);}catch(e){} },[]);
+  const gerar = async () => {
+    setGerando(true);
+    try {
+      const r = await fetch("/api/ia?acao=relatorio",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dias})});
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
+      setRel(d); try{localStorage.setItem("crm_rel",JSON.stringify(d));}catch(e){}
+    } catch(e){ alert("IA: "+e.message); }
+    setGerando(false);
+  };
+  const salvarBase = async () => {
+    try {
+      await sbFetch("/crm_config?on_conflict=chave",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({chave:"base_ia",valor:base,atualizado_em:new Date().toISOString()})});
+      setSalvo("✅ Salvo! A IA já usa a versão nova."); setEditBase(false); setTimeout(()=>setSalvo(""),4000);
+    } catch(e){ alert("Erro: "+e.message+(/crm_config/.test(e.message)?" (rodar supabase-crm-ia.sql)":"")); }
+  };
+  const n = rel?.numeros||{};
+  const Item = ({children}) => <div style={{padding:"8px 0",borderTop:"1px solid "+S.borda,fontSize:13,color:S.txt}}>{children}</div>;
+  return (
+    <div>
+      <Card>
+        <div style={{fontWeight:800,color:S.txt,marginBottom:4}}>📈 Relatório da equipe</div>
+        <div style={{fontSize:12,color:S.sub,marginBottom:10}}>A IA lê todas as conversas do período: objeções, o que a equipe faz bem, o que melhorar e oportunidades paradas.</div>
+        <div style={{display:"flex",gap:6,marginBottom:10}}>
+          {[7,15,30].map(d=><button key={d} onClick={()=>setDias(d)} style={{flex:1,background:dias===d?"#7C3AED":S.card2,color:dias===d?"#fff":S.sub,border:"none",borderRadius:8,padding:"8px 0",fontWeight:700,cursor:"pointer"}}>{d} dias</button>)}
+        </div>
+        <Btn full onClick={gerar} disabled={gerando}>{gerando?"Lendo as conversas… (até 1 min)":"🤖 Gerar relatório"}</Btn>
+      </Card>
+      {rel && (<>
+        <Card>
+          <div style={{fontSize:11,color:S.dim,marginBottom:8}}>Últimos {rel.dias} dias · gerado {quando(rel.gerado_em)}</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10}}>
+            {[["Conversas",n.conversas],["Tempo de resposta (mediana)",n.tempo_resposta_mediano_min!=null?n.tempo_resposta_mediano_min+" min":"—"],["Respondidas em até 5 min",n.respondidas_em_5min!=null?n.respondidas_em_5min+"%":"—"],["Clientes sem resposta",n.clientes_sem_resposta]].map(([l,v])=>(
+              <div key={l} style={{background:S.card2,borderRadius:10,padding:"8px 10px"}}><div style={{fontSize:11,color:S.dim}}>{l}</div><div style={{fontSize:18,fontWeight:800,color:S.txt}}>{v??"—"}</div></div>
+            ))}
+          </div>
+          <div style={{fontSize:13,color:S.sub}}>{rel.resumo}</div>
+        </Card>
+        {rel.objecoes?.length>0&&<Card><div style={{fontWeight:800,color:S.txt,marginBottom:4}}>⚠️ Principais objeções</div>
+          {rel.objecoes.map((o,i)=><Item key={i}><b>{o.objecao}</b>{o.vezes?` (${o.vezes}x)`:""}{o.exemplo&&<div style={{color:S.dim,fontStyle:"italic"}}>"{o.exemplo}"</div>}{o.como_responder&&<div style={{color:S.verde}}>💬 {o.como_responder}</div>}</Item>)}</Card>}
+        {rel.pontos_fortes?.length>0&&<Card><div style={{fontWeight:800,color:S.txt,marginBottom:4}}>👏 Pontos fortes</div>{rel.pontos_fortes.map((x,i)=><Item key={i}>{x}</Item>)}</Card>}
+        {rel.melhorar?.length>0&&<Card><div style={{fontWeight:800,color:S.txt,marginBottom:4}}>🎯 O que melhorar</div>{rel.melhorar.map((x,i)=><Item key={i}>{x}</Item>)}</Card>}
+        {rel.oportunidades?.length>0&&<Card><div style={{fontWeight:800,color:S.txt,marginBottom:4}}>💰 Oportunidades paradas</div>{rel.oportunidades.map((o,i)=><Item key={i}><b>{o.cliente}</b> — {o.porque}<div style={{color:S.verde}}>➡️ {o.acao}</div></Item>)}</Card>}
+        {rel.perguntas_frequentes?.length>0&&<Card><div style={{fontWeight:800,color:S.txt,marginBottom:4}}>❓ Perguntas frequentes</div>{rel.perguntas_frequentes.map((q,i)=><Item key={i}><b>{q.pergunta}</b><div style={{color:S.sub}}>{q.resposta_sugerida}</div></Item>)}</Card>}
+      </>)}
+      <Card>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+          <span style={{fontWeight:800,color:S.txt}}>📚 O que a IA sabe</span>
+          {!editBase&&<button onClick={()=>setEditBase(true)} style={{background:"none",border:"1px solid "+S.borda,color:S.sub,borderRadius:8,padding:"5px 10px",fontSize:12,cursor:"pointer"}}>✏️ Editar</button>}
+        </div>
+        <div style={{fontSize:12,color:S.sub,marginBottom:8}}>Produtos, preços, prazos e jeito de falar. A IA só responde com base neste texto. Quanto mais completo (ex: tabela de preços por quantidade), melhores as respostas.</div>
+        {editBase ? (<>
+          <textarea value={base} onChange={e=>setBase(e.target.value)} rows={16} style={{width:"100%",boxSizing:"border-box",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:10,color:S.txt,fontSize:13,fontFamily:"inherit",outline:"none"}}/>
+          <div style={{display:"flex",gap:8,marginTop:8}}><Btn full onClick={salvarBase}>💾 Salvar</Btn><Btn v="secondary" onClick={()=>setEditBase(false)}>Cancelar</Btn></div>
+        </>) : <div style={{whiteSpace:"pre-wrap",fontSize:12,color:S.dim,maxHeight:160,overflow:"auto"}}>{base}</div>}
+        {salvo&&<div style={{color:S.verde,fontSize:13,marginTop:6}}>{salvo}</div>}
+      </Card>
+    </div>
+  );
+}
+
 function CRM({usuario, onCriarPedido}) {
   const [leads, setLeads] = useState([]);
   const [carregando, setCarregando] = useState(true);
@@ -1621,7 +1729,7 @@ function CRM({usuario, onCriarPedido}) {
   return (
     <div style={{padding:16}}>
       <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,marginBottom:12}}>
-        {[{v:"conversas",l:`💬 Conversas${naoLidas?` (${naoLidas})`:""}`},{v:"funil",l:"📊 Funil"}].map(t=>(
+        {[{v:"conversas",l:`💬 Conversas${naoLidas?` (${naoLidas})`:""}`},{v:"funil",l:"📊 Funil"},{v:"ia",l:"🤖 IA"}].map(t=>(
           <button key={t.v} onClick={()=>setModo(t.v)} style={{flex:1,background:modo===t.v?S.verde:"none",color:modo===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
         ))}
       </div>
@@ -1631,8 +1739,8 @@ function CRM({usuario, onCriarPedido}) {
           ⏰ <b>{atrasados.length}</b> follow-up{atrasados.length>1?"s":""} para hoje ou atrasado{atrasados.length>1?"s":""}: {atrasados.slice(0,4).map(l=>l.nome||telBonito(l.telefone)).join(", ")}{atrasados.length>4?"…":""}
         </div>
       )}
-      <input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Buscar nome, loja ou telefone"
-        style={{width:"100%",boxSizing:"border-box",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,marginBottom:12,outline:"none"}}/>
+      {modo!=="ia"&&<input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Buscar nome, loja ou telefone"
+        style={{width:"100%",boxSizing:"border-box",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,marginBottom:12,outline:"none"}}/>}
       {carregando&&<div style={{textAlign:"center",color:S.dim,padding:30}}>Carregando…</div>}
       {!carregando&&!erro&&leads.length===0&&<Card><div style={{color:S.dim,fontSize:13,textAlign:"center"}}>Nenhuma conversa ainda. Assim que o webhook da YCloud estiver ligado, cada mensagem nova do 99966-8902 aparece aqui sozinha.</div></Card>}
 
@@ -1650,12 +1758,13 @@ function CRM({usuario, onCriarPedido}) {
                 <span style={{fontSize:13,color:S.sub,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.ultima_msg||"—"}</span>
                 {l.nao_lidas>0&&<span style={{background:S.verde,color:"#0D1117",borderRadius:999,fontSize:11,fontWeight:800,padding:"1px 7px",flexShrink:0}}>{l.nao_lidas}</span>}
               </div>
-              <div style={{fontSize:11,color:e.c,marginTop:3}}>{e.l}{l.vendedor?` · ${l.vendedor}`:""}</div>
+              <div style={{fontSize:11,color:e.c,marginTop:3}}>{e.l}{l.vendedor?` · ${l.vendedor}`:""}{TEMP[l.ia?.temperatura]?<span style={{color:TEMP[l.ia.temperatura].c}}> · {TEMP[l.ia.temperatura].l}</span>:null}{l.ia?.aguardando==="nos"&&!(l.ultima_msg||"").startsWith("Você:")?<span style={{color:"#F59E0B"}}> · ⏳ esperando resposta</span>:null}</div>
             </div>
           </div>
         );
       })}
 
+      {modo==="ia" && <PainelIA/>}
       {modo==="funil" && ETAPAS.map(e=>{
         const g = lista.filter(l=>(l.etapa||"novo")===e.v);
         const total = g.reduce((t,l)=>t+(Number(l.valor)||0),0);
@@ -1693,6 +1802,31 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
   const [salvando, setSalvando] = useState(false);
   const fim = useRef(null);
   const set = (k)=>(v)=>setF(x=>({...x,[k]:v}));
+  const [ia, setIa] = useState(lead.ia||null);
+  const [analisando, setAnalisando] = useState(false);
+  const [iaAberta, setIaAberta] = useState(true);
+  const analisar = async () => {
+    setAnalisando(true);
+    try {
+      const r = await fetch("/api/ia?acao=lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({telefone:lead.telefone})});
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
+      setIa(d); onSalvo&&onSalvo();
+    } catch(e){ alert("IA: "+e.message); }
+    setAnalisando(false);
+  };
+  const aplicarIa = () => {
+    if(!ia) return;
+    const d = ia.dados||{};
+    setF(x=>({...x,
+      etapa: ia.etapa_sugerida||x.etapa,
+      interesse: ["copos","baldinhos","ambos"].includes(ia.interesse)?ia.interesse:x.interesse,
+      nome: x.nome||d.nome||"", loja: x.loja||d.loja||"", cidade: x.cidade||d.cidade||"",
+      proxima_acao: ia.proxima_acao||x.proxima_acao, proxima_data: ia.proxima_data||x.proxima_data,
+      notas: x.notas || (ia.resumo||""),
+    }));
+    setAba("dados");
+  };
 
   const carregarMsgs = async () => {
     try { setMsgs(await sbFetch(`/crm_mensagens?telefone=eq.${lead.telefone}&select=id,direcao,origem,usuario,texto,status,criado_em&order=criado_em.asc&limit=300`,{headers:{Prefer:""}})||[]); } catch(e){}
@@ -1746,6 +1880,8 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
 
       {aba==="conversa" ? (
         <div style={{padding:"0 16px 150px"}}>
+          <CartaoIA ia={ia} aberta={iaAberta} setAberta={setIaAberta} analisando={analisando} onAnalisar={analisar}
+            onUsar={(t)=>setTexto(t)} onAplicar={aplicarIa} etapaAtual={f.etapa}/>
           {msgs.length===0&&<div style={{color:S.dim,textAlign:"center",fontSize:13,padding:30}}>Sem mensagens registradas ainda.</div>}
           {msgs.map(m=>{
             const eu = m.direcao==="saida";
