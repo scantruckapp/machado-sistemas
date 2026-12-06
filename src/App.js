@@ -1570,6 +1570,239 @@ function RastreioTimeline({pedido, onAtualizar}) {
   );
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// CRM DE VENDAS (WhatsApp 99966-8902 via YCloud)
+// ════════════════════════════════════════════════════════════════════════════
+const ETAPAS = [
+  {v:"novo",       l:"🆕 Novo",              c:"#3B82F6"},
+  {v:"orcamento",  l:"📋 Orçamento enviado", c:"#8B5CF6"},
+  {v:"negociando", l:"🤝 Negociando",        c:"#F59E0B"},
+  {v:"fechado",    l:"✅ Fechado",           c:"#10B981"},
+  {v:"perdido",    l:"❌ Perdido",           c:"#EF4444"},
+];
+const INTERESSES = [{v:"copos",l:"🥤 Copos/potes"},{v:"baldinhos",l:"🪣 Baldinhos"},{v:"ambos",l:"Os dois"}];
+const etapaDe = (v) => ETAPAS.find(e=>e.v===v) || ETAPAS[0];
+const telBonito = (t) => { const d=String(t||""); return d.startsWith("55") ? montarTel("55", d.slice(2)) : "+"+d; };
+const quando = (iso) => {
+  if(!iso) return "";
+  const d = new Date(iso), h = new Date();
+  if(d.toDateString()===h.toDateString()) return d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+  const o = new Date(h); o.setDate(h.getDate()-1);
+  if(d.toDateString()===o.toDateString()) return "ontem";
+  return d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"});
+};
+const janelaAberta = (lead) => lead?.ultima_entrada && (Date.now()-new Date(lead.ultima_entrada).getTime()) < 24*3600e3;
+
+function CRM({usuario, onCriarPedido}) {
+  const [leads, setLeads] = useState([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState("");
+  const [modo, setModo] = useState("conversas");
+  const [busca, setBusca] = useState("");
+  const [sel, setSel] = useState(null);
+
+  const carregar = async () => {
+    try {
+      const d = await sbFetch("/crm_leads?select=*&order=ultima_msg_em.desc.nullslast&limit=500",{headers:{Prefer:""}});
+      setLeads(d||[]); setErro("");
+    } catch(e) { setErro(/crm_leads|relation|does not exist|404/i.test(e.message) ? "Tabelas do CRM ainda não criadas no Supabase (rodar supabase-crm.sql)." : e.message); }
+    setCarregando(false);
+  };
+  useEffect(()=>{ carregar(); const t=setInterval(carregar,15000); return ()=>clearInterval(t); },[]);
+
+  if(sel) return <LeadDetalhe lead={leads.find(l=>l.telefone===sel)||{telefone:sel}} usuario={usuario}
+    onVoltar={()=>{setSel(null);carregar();}} onSalvo={carregar} onCriarPedido={onCriarPedido}/>;
+
+  const q = busca.trim().toLowerCase();
+  const lista = leads.filter(l=>!q || (l.nome||"").toLowerCase().includes(q) || (l.loja||"").toLowerCase().includes(q) || (l.telefone||"").includes(q.replace(/\D/g,"")||"§"));
+  const naoLidas = leads.reduce((t,l)=>t+(l.nao_lidas||0),0);
+  const atrasados = leads.filter(l=>l.proxima_data && l.proxima_data<=hoje() && !["fechado","perdido"].includes(l.etapa));
+
+  return (
+    <div style={{padding:16}}>
+      <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,marginBottom:12}}>
+        {[{v:"conversas",l:`💬 Conversas${naoLidas?` (${naoLidas})`:""}`},{v:"funil",l:"📊 Funil"}].map(t=>(
+          <button key={t.v} onClick={()=>setModo(t.v)} style={{flex:1,background:modo===t.v?S.verde:"none",color:modo===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
+        ))}
+      </div>
+      {erro&&<Card><div style={{color:"#F59E0B",fontSize:13}}>⚠️ {erro}</div></Card>}
+      {atrasados.length>0&&(
+        <div style={{background:"#EF444418",border:"1px solid #EF4444",borderRadius:12,padding:"10px 14px",marginBottom:12,fontSize:13,color:S.txt}}>
+          ⏰ <b>{atrasados.length}</b> follow-up{atrasados.length>1?"s":""} para hoje ou atrasado{atrasados.length>1?"s":""}: {atrasados.slice(0,4).map(l=>l.nome||telBonito(l.telefone)).join(", ")}{atrasados.length>4?"…":""}
+        </div>
+      )}
+      <input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Buscar nome, loja ou telefone"
+        style={{width:"100%",boxSizing:"border-box",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,marginBottom:12,outline:"none"}}/>
+      {carregando&&<div style={{textAlign:"center",color:S.dim,padding:30}}>Carregando…</div>}
+      {!carregando&&!erro&&leads.length===0&&<Card><div style={{color:S.dim,fontSize:13,textAlign:"center"}}>Nenhuma conversa ainda. Assim que o webhook da YCloud estiver ligado, cada mensagem nova do 99966-8902 aparece aqui sozinha.</div></Card>}
+
+      {modo==="conversas" && lista.map(l=>{
+        const e = etapaDe(l.etapa);
+        return (
+          <div key={l.telefone} onClick={()=>setSel(l.telefone)} style={{background:S.card,borderRadius:12,padding:"12px 14px",marginBottom:8,cursor:"pointer",border:"1px solid "+(l.nao_lidas?S.verde:S.borda),display:"flex",gap:12,alignItems:"center"}}>
+            <div style={{width:42,height:42,borderRadius:"50%",background:e.c+"33",color:e.c,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:16,flexShrink:0}}>{(l.nome||"?").trim()[0]?.toUpperCase()||"?"}</div>
+            <div style={{flex:1,minWidth:0}}>
+              <div style={{display:"flex",justifyContent:"space-between",gap:8}}>
+                <span style={{fontWeight:700,color:S.txt,fontSize:14,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.nome||telBonito(l.telefone)}{l.loja?<span style={{color:S.dim,fontWeight:400}}> · {l.loja}</span>:null}</span>
+                <span style={{fontSize:11,color:l.nao_lidas?S.verde:S.dim,flexShrink:0}}>{quando(l.ultima_msg_em)}</span>
+              </div>
+              <div style={{display:"flex",justifyContent:"space-between",gap:8,marginTop:3}}>
+                <span style={{fontSize:13,color:S.sub,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.ultima_msg||"—"}</span>
+                {l.nao_lidas>0&&<span style={{background:S.verde,color:"#0D1117",borderRadius:999,fontSize:11,fontWeight:800,padding:"1px 7px",flexShrink:0}}>{l.nao_lidas}</span>}
+              </div>
+              <div style={{fontSize:11,color:e.c,marginTop:3}}>{e.l}{l.vendedor?` · ${l.vendedor}`:""}</div>
+            </div>
+          </div>
+        );
+      })}
+
+      {modo==="funil" && ETAPAS.map(e=>{
+        const g = lista.filter(l=>(l.etapa||"novo")===e.v);
+        const total = g.reduce((t,l)=>t+(Number(l.valor)||0),0);
+        return (
+          <Card key={e.v}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:g.length?10:0}}>
+              <span style={{fontWeight:800,color:e.c,fontSize:14}}>{e.l} <span style={{color:S.dim,fontWeight:400}}>({g.length})</span></span>
+              {total>0&&<span style={{color:S.sub,fontSize:13}}>{fmt(total)}</span>}
+            </div>
+            {g.map(l=>(
+              <div key={l.telefone} onClick={()=>setSel(l.telefone)} style={{padding:"8px 0",borderTop:"1px solid "+S.borda,cursor:"pointer",display:"flex",justifyContent:"space-between",gap:8}}>
+                <div style={{minWidth:0}}>
+                  <div style={{color:S.txt,fontSize:14,fontWeight:600}}>{l.nome||telBonito(l.telefone)}{l.nao_lidas?" 🟢":""}</div>
+                  <div style={{color:S.dim,fontSize:12}}>{[l.loja,(INTERESSES.find(i=>i.v===l.interesse)||{}).l,l.vendedor].filter(Boolean).join(" · ")}</div>
+                  {l.proxima_acao&&<div style={{fontSize:12,color:l.proxima_data&&l.proxima_data<=hoje()?"#EF4444":S.sub}}>➡️ {l.proxima_acao}{l.proxima_data?` · ${fmtD(l.proxima_data)}`:""}</div>}
+                </div>
+                {Number(l.valor)>0&&<span style={{color:S.verde,fontSize:13,fontWeight:700,flexShrink:0}}>{fmt(l.valor)}</span>}
+              </div>
+            ))}
+          </Card>
+        );
+      })}
+      <div style={{height:40}}/>
+    </div>
+  );
+}
+
+function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
+  const [f, setF] = useState({nome:lead.nome||"",loja:lead.loja||"",cidade:lead.cidade||"",interesse:lead.interesse||"copos",etapa:lead.etapa||"novo",
+    vendedor:lead.vendedor||usuario.nome||"",valor:lead.valor||"",proxima_acao:lead.proxima_acao||"",proxima_data:lead.proxima_data||"",notas:lead.notas||"",motivo_perda:lead.motivo_perda||""});
+  const [msgs, setMsgs] = useState([]);
+  const [texto, setTexto] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [aba, setAba] = useState("conversa");
+  const [salvando, setSalvando] = useState(false);
+  const fim = useRef(null);
+  const set = (k)=>(v)=>setF(x=>({...x,[k]:v}));
+
+  const carregarMsgs = async () => {
+    try { setMsgs(await sbFetch(`/crm_mensagens?telefone=eq.${lead.telefone}&select=id,direcao,origem,usuario,texto,status,criado_em&order=criado_em.asc&limit=300`,{headers:{Prefer:""}})||[]); } catch(e){}
+  };
+  useEffect(()=>{
+    carregarMsgs();
+    if(lead.nao_lidas) sbFetch(`/crm_leads?telefone=eq.${lead.telefone}`,{method:"PATCH",body:JSON.stringify({nao_lidas:0}),headers:{Prefer:"return=minimal"}}).catch(()=>{});
+    const t=setInterval(carregarMsgs,8000); return ()=>clearInterval(t); // eslint-disable-next-line
+  },[]);
+  useEffect(()=>{ fim.current?.scrollIntoView({block:"end"}); },[msgs.length]);
+
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await sbFetch(`/crm_leads?telefone=eq.${lead.telefone}`,{method:"PATCH",headers:{Prefer:"return=minimal"},
+        body:JSON.stringify({...f, valor:parseFloat(String(f.valor).replace(",","."))||0, proxima_data:f.proxima_data||null})});
+      onSalvo&&onSalvo();
+    } catch(e){ alert("Erro ao salvar: "+e.message); }
+    setSalvando(false);
+  };
+  const enviar = async () => {
+    if(!texto.trim()) return;
+    setEnviando(true);
+    try {
+      const r = await fetch("/api/whatsapp?acao=enviar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({telefone:lead.telefone,texto,usuario:usuario.nome})});
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
+      setTexto(""); carregarMsgs();
+    } catch(e){ alert(e.message); }
+    setEnviando(false);
+  };
+  const aberta = janelaAberta(lead);
+  const e = etapaDe(f.etapa);
+
+  return (
+    <div style={{maxWidth:600,margin:"0 auto"}}>
+      <div style={{background:S.card,padding:"12px 16px",display:"flex",alignItems:"center",gap:10,position:"sticky",top:0,zIndex:40,borderBottom:"1px solid "+S.borda}}>
+        <button onClick={onVoltar} style={{background:"none",border:"none",color:S.txt,fontSize:22,cursor:"pointer"}}>←</button>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontWeight:800,color:S.txt,fontSize:15}}>{f.nome||telBonito(lead.telefone)}</div>
+          <div style={{fontSize:12,color:S.dim}}>{telBonito(lead.telefone)} · <span style={{color:e.c}}>{e.l}</span></div>
+        </div>
+        <a href={`https://wa.me/${lead.telefone}`} target="_blank" rel="noreferrer" title="Abrir no WhatsApp" style={{textDecoration:"none",fontSize:20}}>💬</a>
+      </div>
+
+      <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,margin:"12px 16px"}}>
+        {[{v:"conversa",l:"Conversa"},{v:"dados",l:"Dados do lead"}].map(t=>(
+          <button key={t.v} onClick={()=>setAba(t.v)} style={{flex:1,background:aba===t.v?S.verde:"none",color:aba===t.v?"#0D1117":S.sub,border:"none",borderRadius:9,padding:"9px 0",fontSize:13,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
+        ))}
+      </div>
+
+      {aba==="conversa" ? (
+        <div style={{padding:"0 16px 150px"}}>
+          {msgs.length===0&&<div style={{color:S.dim,textAlign:"center",fontSize:13,padding:30}}>Sem mensagens registradas ainda.</div>}
+          {msgs.map(m=>{
+            const eu = m.direcao==="saida";
+            return (
+              <div key={m.id} style={{display:"flex",justifyContent:eu?"flex-end":"flex-start",marginBottom:6}}>
+                <div style={{maxWidth:"80%",background:eu?"#065F46":S.card,color:S.txt,borderRadius:12,padding:"8px 11px",fontSize:14,whiteSpace:"pre-wrap",wordBreak:"break-word",border:"1px solid "+(eu?"#065F46":S.borda)}}>
+                  {m.texto}
+                  <div style={{fontSize:10,color:eu?"#A7F3D0":S.dim,textAlign:"right",marginTop:3}}>
+                    {eu?(m.origem==="app"?"📱 celular":`🖥️ ${m.usuario||"sistema"}`)+" · ":""}{new Date(m.criado_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}{eu&&m.status?` · ${({sent:"✓",delivered:"✓✓",read:"✓✓ lida",failed:"⚠️ falhou"})[m.status]||m.status}`:""}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          <div ref={fim}/>
+          <div style={{position:"fixed",bottom:64,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.bg,padding:"8px 16px",boxSizing:"border-box",borderTop:"1px solid "+S.borda}}>
+            {!aberta&&<div style={{fontSize:11,color:"#F59E0B",marginBottom:6}}>⚠️ O cliente não manda mensagem há mais de 24h. Pela regra do WhatsApp, só dá para responder pelo app do celular (ou esperar ele escrever).</div>}
+            <div style={{display:"flex",gap:8}}>
+              <textarea value={texto} onChange={ev=>setTexto(ev.target.value)} rows={2} placeholder="Escreva a mensagem…"
+                style={{flex:1,background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"9px 12px",color:S.txt,fontSize:14,resize:"none",outline:"none",fontFamily:"inherit"}}/>
+              <button onClick={enviar} disabled={enviando||!texto.trim()} style={{background:S.verde,color:"#0D1117",border:"none",borderRadius:10,padding:"0 16px",fontWeight:800,cursor:"pointer",opacity:enviando||!texto.trim()?0.5:1}}>{enviando?"…":"Enviar"}</button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div style={{padding:"0 16px 100px"}}>
+          <Card>
+            <Sel label="Etapa do funil" value={f.etapa} onChange={set("etapa")} opts={ETAPAS.map(x=>({v:x.v,l:x.l}))}/>
+            {f.etapa==="perdido"&&<Campo label="Motivo da perda" value={f.motivo_perda} onChange={set("motivo_perda")} placeholder="ex: preço, prazo, comprou de outro"/>}
+            <Campo label="Nome do contato" value={f.nome} onChange={set("nome")}/>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+              <Campo label="Loja" value={f.loja} onChange={set("loja")}/>
+              <Campo label="Cidade" value={f.cidade} onChange={set("cidade")}/>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+              <Sel label="Interesse" value={f.interesse} onChange={set("interesse")} opts={INTERESSES}/>
+              <Campo label="Valor estimado (R$)" value={f.valor} onChange={set("valor")} type="number"/>
+            </div>
+            <Campo label="Vendedor responsável" value={f.vendedor} onChange={set("vendedor")}/>
+            <Campo label="Próxima ação" value={f.proxima_acao} onChange={set("proxima_acao")} placeholder="ex: mandar orçamento de 4.000 potes"/>
+            <Campo label="Data da próxima ação" value={f.proxima_data} onChange={set("proxima_data")} type="date"/>
+            <div style={{marginBottom:13}}>
+              <div style={{fontSize:12,color:S.sub,marginBottom:5,fontWeight:600,textTransform:"uppercase",letterSpacing:0.5}}>Anotações</div>
+              <textarea value={f.notas} onChange={ev=>set("notas")(ev.target.value)} rows={4} style={{width:"100%",boxSizing:"border-box",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"10px 14px",color:S.txt,fontSize:14,fontFamily:"inherit",outline:"none"}}/>
+            </div>
+            <Btn onClick={salvar} full disabled={salvando}>{salvando?"Salvando…":"💾 Salvar lead"}</Btn>
+          </Card>
+          <Card>
+            <div style={{fontSize:13,color:S.sub,marginBottom:10}}>Fechou negócio? Crie o pedido já com o nome e o WhatsApp do cliente.</div>
+            <Btn v="secondary" full onClick={()=>onCriarPedido({cliente:f.loja||f.nome, telefone:"+"+lead.telefone, interesse:f.interesse})}>➕ Criar pedido para este cliente</Btn>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Painel de recompra (aba Copos) ──
 function PainelRecompra({pedidos, onAtualizar, onSelecionar, onRepetir}) {
   const [aberto, setAberto] = useState(true);
@@ -2325,6 +2558,12 @@ export default function App() {
                 <ListaPedidos key={aba} tipo={aba} pedidos={pedidos} usuario={usuario} onSelecionar={p=>{setPedSel(p);setSubTela("detalhe");}}/>
               </>
             )}
+            {tela==="crm"&&<CRM usuario={usuario} onCriarPedido={(d)=>{
+              const copos = d.interesse!=="baldinhos";
+              setRepetir({cliente:d.cliente, telefone:d.telefone, dataPedido:hoje(), dataEnvio:"", entradas:[], statusEnvio:"aguardando",
+                kits: copos?[novoCopo()]:[{tam:4,qtd:1,volt:"220v"}]});
+              setAba(copos?"copos":"baldinhos"); setTela("pedidos"); setSubTela("novo");
+            }}/>}
             {tela==="dashboard"&&<Dashboard pedidos={pedidos} usuario={usuario}/>}
             {tela==="nfeavulsa"&&usuario.role==="admin"&&<NfeAvulsa/>}
           </>
@@ -2334,6 +2573,7 @@ export default function App() {
       <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:600,background:S.card,borderTop:"1px solid "+S.borda,display:"flex",zIndex:50}}>
         {[
           {id:"pedidos",icon:"📦",l:"Pedidos"},
+          {id:"crm",icon:"💬",l:"CRM"},
           ...(usuario.role==="admin"?[{id:"dashboard",icon:"📊",l:"Relatórios"}]:[]),
           ...(usuario.role==="admin"?[{id:"nfeavulsa",icon:"🧾",l:"NF-e"}]:[]),
         ].map(n=>(
