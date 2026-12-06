@@ -11,6 +11,8 @@
 //   SUPABASE_URL, SUPABASE_SERVICE_KEY, CRON_SECRET (já existem)
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { analisarLead } from './ia.js';
+
 const env = (k, padrao = '') => process.env[k] || padrao;
 const SENHA = () => env('CRON_SECRET') || env('CRON_SECRET_KEY');
 
@@ -83,6 +85,12 @@ async function webhook(ev) {
     const m = ev.whatsappInboundMessage || {};
     await registrar({ msgId: m.wamid || m.id, telefone: m.from, nome: m.customerProfile?.name, direcao: 'entrada',
       origem: 'cliente', tipo: m.type, texto: textoDe(m), quando: m.sendTime || ev.createTime, raw: m });
+    // IA analisa a conversa (no máx. 1x a cada 2 min por cliente, para não gastar à toa)
+    try {
+      const tel = soDig(m.from);
+      const [l] = (await sb(`/crm_leads?telefone=eq.${tel}&select=ia_em`, { headers: { Prefer: '' } })) || [];
+      if (!l?.ia_em || Date.now() - new Date(l.ia_em).getTime() > 120e3) await analisarLead(tel);
+    } catch (e) { console.log('IA:', e.message); }
     return 'entrada';
   }
   if (tipo.startsWith('whatsapp.echo_message') || tipo.includes('smb') ) {
@@ -94,6 +102,12 @@ async function webhook(ev) {
     }
     await registrar({ msgId: m.wamid || m.id, telefone: m.to, direcao: 'saida', origem: 'app', tipo: m.type,
       texto: textoDe(m), status: m.status, quando: m.sendTime || m.createTime || ev.createTime, raw: m });
+    // IA também reavalia quando a equipe responde pelo celular (só analisa, não envia nada)
+    try {
+      const tel = soDig(m.to);
+      const [l] = (await sb(`/crm_leads?telefone=eq.${tel}&select=ia_em`, { headers: { Prefer: '' } })) || [];
+      if (!l?.ia_em || Date.now() - new Date(l.ia_em).getTime() > 120e3) await analisarLead(tel);
+    } catch (e) { console.log('IA:', e.message); }
     return 'eco';
   }
   if (tipo === 'whatsapp.message.updated') {
