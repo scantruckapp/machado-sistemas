@@ -1631,6 +1631,102 @@ function CartaoIA({ia, aberta, setAberta, analisando, onAnalisar, onUsar, onApli
   );
 }
 
+// ── Importar conversas antigas (WhatsApp → Mais → Exportar conversa → Sem mídia) ──
+const MIDIA_RE = /(<?(Mídia oculta|Media omitted|arquivo anexado|anexado:|attached)>?|\.(jpg|jpeg|png|webp|opus|mp4|pdf) \(arquivo anexado\))/i;
+function lerExportWhats(txt) {
+  const linhas = txt.replace(/\r/g,"").replace(/[‎‏‪-‮]/g,"").split("\n");
+  // iPhone: [06/12/2026, 00:58:12] Nome: texto   |  Android: 06/12/2026 00:58 - Nome: texto
+  const re = /^\[?(\d{1,2})\/(\d{1,2})\/(\d{2,4}),? (\d{1,2}):(\d{2})(?::(\d{2}))?\]?(?: -)? ([^:]{1,60}): ([\s\S]*)$/;
+  const msgs = [];
+  for (const l of linhas) {
+    const m = l.match(re);
+    if (m) {
+      let [,d,mo,a,h,mi,se,nome,texto] = m; if (a.length===2) a="20"+a;
+      const dt = new Date(`${a}-${mo.padStart(2,"0")}-${d.padStart(2,"0")}T${h.padStart(2,"0")}:${mi}:${se||"00"}-03:00`);
+      msgs.push({nome:nome.trim(), texto, criado_em: isNaN(dt)?null:dt.toISOString()});
+    } else if (msgs.length && l.trim()) msgs[msgs.length-1].texto += "\n"+l;
+  }
+  return msgs.filter(x=>x.criado_em && !/criptografia de ponta|end-to-end encrypted/i.test(x.texto))
+    .map(x=>({...x, texto: MIDIA_RE.test(x.texto)?"📎 [mídia]":x.texto}));
+}
+async function textoDoArquivo(file) {
+  if (!/\.zip$/i.test(file.name)) return await file.text();
+  if (!window.JSZip) await new Promise((ok,erro)=>{ const sc=document.createElement("script"); sc.src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"; sc.onload=ok; sc.onerror=erro; document.head.appendChild(sc); });
+  const zip = await window.JSZip.loadAsync(file);
+  const t = Object.values(zip.files).find(f=>/\.txt$/i.test(f.name));
+  if (!t) throw new Error("Não achei o .txt da conversa dentro do zip.");
+  return await t.async("string");
+}
+const hashId = (s) => { let h=0; for (let i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; return "imp_"+(h>>>0).toString(36); };
+
+function ImportarConversas({onFeito}) {
+  const [itens, setItens] = useState([]);   // {arquivo, msgs, nomes, nosso, cliente, tel, status}
+  const [rodando, setRodando] = useState(false);
+  const escolher = async (files) => {
+    const novos = [];
+    for (const f of files) {
+      try {
+        const msgs = lerExportWhats(await textoDoArquivo(f));
+        const cont = {}; msgs.forEach(m=>cont[m.nome]=(cont[m.nome]||0)+1);
+        const nomes = Object.keys(cont).sort((a,b)=>cont[b]-cont[a]);
+        const doNome = (f.name.match(/com (.+?)\.(txt|zip)$/i)||[])[1]||"";
+        const cliente = nomes.find(n=>doNome && n.toLowerCase().includes(doNome.toLowerCase().slice(0,6))) || nomes.find(n=>/\d{4}/.test(n)) || nomes[1] || nomes[0] || "";
+        const nosso = nomes.find(n=>n!==cliente) || "";
+        const telNome = (cliente.replace(/\D/g,"").length>=10) ? cliente.replace(/\D/g,"") : "";
+        novos.push({arquivo:f.name, msgs, nomes, nosso, cliente, tel: telNome, nomeCli: telNome?"":cliente, status: msgs.length?"":"⚠️ não reconheci mensagens neste arquivo"});
+      } catch(e){ novos.push({arquivo:f.name, msgs:[], nomes:[], status:"⚠️ "+e.message}); }
+    }
+    setItens(x=>[...x,...novos]);
+  };
+  const upd = (i,k,v) => setItens(x=>x.map((it,j)=>j===i?{...it,[k]:v}:it));
+  const importar = async () => {
+    setRodando(true);
+    for (let i=0;i<itens.length;i++) {
+      const it = itens[i]; if (!it.msgs.length || it.status?.startsWith("✅")) continue;
+      let tel = String(it.tel||"").replace(/\D/g,""); if (tel.length===10||tel.length===11) tel = "55"+tel;
+      if (tel.length<12) { upd(i,"status","⚠️ falta o telefone do cliente (com DDD)"); continue; }
+      try {
+        upd(i,"status","⏳ importando…");
+        const linhas = it.msgs.map(m=>({ msg_id: hashId(tel+m.criado_em+m.nome+m.texto), telefone: tel,
+          direcao: m.nome===it.nosso?"saida":"entrada", origem: m.nome===it.nosso?"importado":"cliente",
+          usuario: m.nome===it.nosso?"histórico":null, tipo:"text", texto:m.texto, criado_em:m.criado_em }));
+        for (let k=0;k<linhas.length;k+=400)
+          await sbFetch("/crm_mensagens?on_conflict=msg_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify(linhas.slice(k,k+400))});
+        const ult = linhas[linhas.length-1], ultEnt = [...linhas].reverse().find(x=>x.direcao==="entrada");
+        const ex = await sbFetch(`/crm_leads?telefone=eq.${tel}&select=telefone`,{headers:{Prefer:""}});
+        if (!ex?.length) await sbFetch("/crm_leads",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({telefone:tel,nome:it.nomeCli||null,etapa:"novo",
+          ultima_msg:(ult.direcao==="saida"?"Você: ":"")+ult.texto, ultima_msg_em:ult.criado_em, ultima_entrada:ultEnt?.criado_em||null, nao_lidas:0})});
+        upd(i,"status","🤖 IA analisando…");
+        await fetch("/api/ia?acao=lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({telefone:tel})}).catch(()=>{});
+        upd(i,"status",`✅ ${linhas.length} mensagens importadas e analisadas`);
+      } catch(e){ upd(i,"status","⚠️ "+e.message); }
+    }
+    setRodando(false); onFeito&&onFeito();
+  };
+  const inp = {background:S.card2,border:"1px solid "+S.borda,borderRadius:8,padding:"7px 9px",color:S.txt,fontSize:13,outline:"none",width:"100%",boxSizing:"border-box"};
+  return (
+    <Card>
+      <div style={{fontWeight:800,color:S.txt,marginBottom:4}}>📥 Importar conversas antigas</div>
+      <div style={{fontSize:12,color:S.sub,marginBottom:10}}>No celular do 99966-8902: abra a conversa → nome do contato → <b>Exportar conversa → Sem mídia</b>. Salve/mande os arquivos para o computador e selecione aqui (pode vários de uma vez, .txt ou .zip).</div>
+      <input type="file" multiple accept=".txt,.zip" onChange={e=>{escolher([...e.target.files]); e.target.value="";}} style={{color:S.sub,fontSize:13,marginBottom:10}}/>
+      {itens.map((it,i)=>(
+        <div key={i} style={{borderTop:"1px solid "+S.borda,padding:"10px 0",fontSize:12,color:S.sub}}>
+          <div style={{color:S.txt,fontWeight:700,marginBottom:4}}>{it.arquivo} <span style={{color:S.dim,fontWeight:400}}>· {it.msgs.length} msgs{it.msgs.length?` · ${fmtD(it.msgs[0].criado_em.slice(0,10))} a ${fmtD(it.msgs[it.msgs.length-1].criado_em.slice(0,10))}`:""}</span></div>
+          {it.nomes?.length>0 && !it.status?.startsWith("✅") && (
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
+              <label>Quem somos nós?<select value={it.nosso} onChange={e=>upd(i,"nosso",e.target.value)} style={inp}>{it.nomes.map(n=><option key={n}>{n}</option>)}</select></label>
+              <label>Telefone do cliente<input value={it.tel} onChange={e=>upd(i,"tel",e.target.value)} placeholder="48 99999-9999" style={inp}/></label>
+              <label style={{gridColumn:"1 / 3"}}>Nome do cliente<input value={it.nomeCli||""} onChange={e=>upd(i,"nomeCli",e.target.value)} style={inp}/></label>
+            </div>
+          )}
+          {it.status && <div style={{marginTop:5,color:it.status.startsWith("✅")?S.verde:it.status.startsWith("⚠️")?"#F59E0B":S.txt}}>{it.status}</div>}
+        </div>
+      ))}
+      {itens.some(it=>it.msgs.length && !it.status?.startsWith("✅")) && <Btn full onClick={importar} disabled={rodando}>{rodando?"Importando…":"📥 Importar e analisar"}</Btn>}
+    </Card>
+  );
+}
+
 function PainelIA() {
   const [dias, setDias] = useState(7);
   const [rel, setRel] = useState(null);
@@ -1660,6 +1756,7 @@ function PainelIA() {
   const Item = ({children}) => <div style={{padding:"8px 0",borderTop:"1px solid "+S.borda,fontSize:13,color:S.txt}}>{children}</div>;
   return (
     <div>
+      <ImportarConversas/>
       <Card>
         <div style={{fontWeight:800,color:S.txt,marginBottom:4}}>📈 Relatório da equipe</div>
         <div style={{fontSize:12,color:S.sub,marginBottom:10}}>A IA lê todas as conversas do período: objeções, o que a equipe faz bem, o que melhorar e oportunidades paradas.</div>
@@ -1890,7 +1987,7 @@ function LeadDetalhe({lead, usuario, onVoltar, onSalvo, onCriarPedido}) {
                 <div style={{maxWidth:"80%",background:eu?"#065F46":S.card,color:S.txt,borderRadius:12,padding:"8px 11px",fontSize:14,whiteSpace:"pre-wrap",wordBreak:"break-word",border:"1px solid "+(eu?"#065F46":S.borda)}}>
                   {m.texto}
                   <div style={{fontSize:10,color:eu?"#A7F3D0":S.dim,textAlign:"right",marginTop:3}}>
-                    {eu?(m.origem==="app"?"📱 celular":`🖥️ ${m.usuario||"sistema"}`)+" · ":""}{new Date(m.criado_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}{eu&&m.status?` · ${({sent:"✓",delivered:"✓✓",read:"✓✓ lida",failed:"⚠️ falhou"})[m.status]||m.status}`:""}
+                    {eu?(m.origem==="app"?"📱 celular":m.origem==="importado"?"📥 histórico":`🖥️ ${m.usuario||"sistema"}`)+" · ":""}{new Date(m.criado_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}{eu&&m.status?` · ${({sent:"✓",delivered:"✓✓",read:"✓✓ lida",failed:"⚠️ falhou"})[m.status]||m.status}`:""}
                   </div>
                 </div>
               </div>
