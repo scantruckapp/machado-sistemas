@@ -1826,11 +1826,29 @@ function renderMd(t) {
     return <div key={i} style={{minHeight:l.trim()?undefined:8}}>{partes}</div>;
   });
 }
+function falar(texto, onFim) {
+  try {
+    const synth = window.speechSynthesis; if(!synth) { alert("Este aparelho não suporta leitura em voz."); return; }
+    synth.cancel();
+    const limpo = String(texto||"").replace(/\*\*/g,"").replace(/^#+\s/gm,"").replace(/^\s*[-•*]\s/gm,"").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu,"").replace(/R\$\s?/g,"R$ ");
+    // divide em frases (o iPhone corta falas muito longas)
+    const partes = limpo.match(/[^.!?\n]+[.!?\n]*/g) || [limpo];
+    const vozes = synth.getVoices();
+    const voz = vozes.find(v=>/pt-BR/i.test(v.lang)&&/Luciana|Google|Francisca|Felipe/i.test(v.name)) || vozes.find(v=>/pt-BR/i.test(v.lang)) || vozes.find(v=>/^pt/i.test(v.lang));
+    partes.forEach((t,i)=>{ if(!t.trim()) return; const u = new SpeechSynthesisUtterance(t.trim()); u.lang="pt-BR"; if(voz) u.voice=voz; u.rate=1.05;
+      if(i===partes.length-1) u.onend=()=>onFim&&onFim(); synth.speak(u); });
+  } catch(e){ onFim&&onFim(); }
+}
 function AssistenteIA({usuario}) {
   const [msgs, setMsgs] = useState(()=>{ try{ return JSON.parse(localStorage.getItem("assistente_msgs")||"[]"); }catch(e){ return []; } });
   const [texto, setTexto] = useState("");
   const [pensando, setPensando] = useState(false);
   const largoA = useLargo();
+  const [falando, setFalando] = useState(null);           // índice da msg sendo lida
+  const [autoVoz, setAutoVoz] = useState(()=>{ try{return localStorage.getItem("assistente_voz")==="1";}catch(e){return false;} });
+  useEffect(()=>{ try{localStorage.setItem("assistente_voz",autoVoz?"1":"0");}catch(e){} },[autoVoz]);
+  useEffect(()=>()=>{ try{window.speechSynthesis?.cancel();}catch(e){} },[]);
+  const ler = (i,t) => { if(falando===i){ window.speechSynthesis?.cancel(); setFalando(null); return; } setFalando(i); falar(t,()=>setFalando(null)); };
   const fim = useRef(null);
   useEffect(()=>{ try{ localStorage.setItem("assistente_msgs",JSON.stringify(msgs.slice(-40))); }catch(e){} fim.current?.scrollIntoView({behavior:"smooth"}); },[msgs,pensando]);
   const enviar = async (t) => {
@@ -1841,7 +1859,7 @@ function AssistenteIA({usuario}) {
       const r = await fetch("/api/assistente",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mensagens:nova,usuario:usuario.nome})});
       const d = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
-      setMsgs(m=>[...m,{role:"assistant",content:d.resposta}]);
+      setMsgs(m=>{ const nv=[...m,{role:"assistant",content:d.resposta}]; if(autoVoz){ setFalando(nv.length-1); falar(d.resposta,()=>setFalando(null)); } return nv; });
     } catch(e){ setMsgs(m=>[...m,{role:"assistant",content:"⚠️ Não consegui responder: "+e.message,erro:true}]); }
     setPensando(false);
   };
@@ -1850,6 +1868,7 @@ function AssistenteIA({usuario}) {
       <div style={{display:"flex",alignItems:"center",gap:10,margin:"6px 0 14px"}}>
         <span style={{width:42,height:42,borderRadius:14,background:"linear-gradient(135deg,#7C3AED,#1F6BFF)",display:"grid",placeItems:"center",fontSize:22}}>🤖</span>
         <div style={{flex:1}}><div style={{fontWeight:900,fontSize:18,color:S.txt}}>Assistente IA</div><div style={{fontSize:12,color:S.sub}}>Lê seus pedidos, pagamentos, CRM e conversas. Só consulta, não altera nada.</div></div>
+        <button onClick={()=>{ if(autoVoz) window.speechSynthesis?.cancel(); setAutoVoz(!autoVoz); }} title="Ler respostas automaticamente" style={{background:autoVoz?S.grad:"none",border:"1px solid "+(autoVoz?"transparent":S.borda),color:autoVoz?"#fff":S.sub,borderRadius:10,padding:"6px 10px",fontSize:12,cursor:"pointer",marginRight:6}}>{autoVoz?"🔊 Voz ligada":"🔇 Voz"}</button>
         {msgs.length>0&&<button onClick={()=>setMsgs([])} style={{background:"none",border:"1px solid "+S.borda,color:S.sub,borderRadius:10,padding:"6px 10px",fontSize:12,cursor:"pointer"}}>🧹 Nova conversa</button>}
       </div>
       {msgs.length===0&&(
@@ -1862,6 +1881,9 @@ function AssistenteIA({usuario}) {
           <div key={i} style={{display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start",marginBottom:10}}>
             <div style={{maxWidth:m.role==="user"?"80%":"100%",background:m.role==="user"?"linear-gradient(135deg,#1F6BFF,#2F8BFF)":"linear-gradient(180deg,#14296A,#10225A)",border:"1px solid "+(m.role==="user"?"#1F6BFF":m.erro?"#EF4444":S.borda),borderRadius:16,padding:"11px 15px",color:S.txt,fontSize:14.5,lineHeight:1.5,whiteSpace:m.role==="user"?"pre-wrap":undefined}}>
               {m.role==="user"?m.content:renderMd(m.content)}
+              {m.role==="assistant"&&!m.erro&&<div style={{marginTop:8}}>
+                <button onClick={()=>ler(i,m.content)} style={{background:falando===i?"#7C3AED":"#ffffff12",border:"none",color:S.txt,borderRadius:8,padding:"5px 10px",fontSize:12,cursor:"pointer"}}>{falando===i?"⏹️ Parar":"🔊 Ouvir"}</button>
+              </div>}
             </div>
           </div>
         ))}
