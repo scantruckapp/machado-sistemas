@@ -394,7 +394,7 @@ const CampoTel = ({value, onChange}) => {
         </select>
         <input type="tel" inputMode="numeric" value={pais===""?dig:mascaraNum(pais,dig)} onChange={e=>trocaNum(e.target.value)}
           placeholder={"ex: "+p.ex}
-          style={{flex:1,background:S.card2,border:"1px solid "+(dig&&!ok?"#e0a030":S.borda),borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,boxSizing:"border-box",outline:"none"}}/>
+          style={{flex:1,minWidth:0,background:S.card2,border:"1px solid "+(dig&&!ok?"#e0a030":S.borda),borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,boxSizing:"border-box",outline:"none"}}/>
       </div>
       <div style={{fontSize:11,marginTop:4,color:!dig?S.dim:ok?"#2ecc71":"#e0a030"}}>
         {!dig ? (pais==="55"?"DDD + número (o 9 do celular entra automático na máscara)":"Digite o número sem o código do país")
@@ -602,7 +602,7 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
         <div style={{fontSize:17,fontWeight:700,color:S.txt}}>{ed.id?"Editar Pedido":"Novo Pedido"} {copos?"· 🥤 Copos":"· 🪣 Baldinhos"}</div>
       </div>
 
-      <div style={{flex:1,overflowY:"auto",padding:16,paddingBottom:100}}>
+      <div style={{flex:1,overflowY:"auto",padding:16,paddingBottom:16}}>
         <Card>
           <div style={{fontSize:12,fontWeight:700,color:S.verde,marginBottom:12,textTransform:"uppercase",letterSpacing:1}}>Cliente</div>
           <Campo label="Nome do cliente" value={cliente} onChange={setCliente} placeholder="Nome completo"/>
@@ -785,7 +785,7 @@ function FormPedido({usuario, pedidoInicial, onSalvar, onCancelar, tipo="baldinh
         </Card>
       </div>
 
-      <div style={{position:"fixed",bottom:0,left:0,right:0,background:S.card,borderTop:"1px solid "+S.borda,padding:16,display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,zIndex:100}}>
+      <div style={{position:"sticky",bottom:0,marginTop:"auto",background:S.card,borderTop:"1px solid "+S.borda,padding:16,display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,zIndex:100}}>
         <Btn onClick={onCancelar} v="secondary" full>Cancelar</Btn>
         <Btn onClick={salvar} v="primary" full>✓ Salvar Pedido</Btn>
       </div>
@@ -1808,6 +1808,75 @@ function PainelIA() {
   );
 }
 
+// ── Assistente IA (chat do dono com os dados do sistema) ──
+const SUGESTOES_IA = [
+  "Como foram as vendas deste mês comparado ao mês passado?",
+  "Quem está me devendo e quanto?",
+  "Quais pedidos estão atrasados para envio?",
+  "Quais clientes de copos estão perto de recomprar?",
+  "Analise o atendimento no WhatsApp: o que a equipe pode melhorar?",
+  "Me dê 5 ações para vender mais nesta semana",
+];
+function renderMd(t) {
+  // markdown simples: **negrito**, listas e quebras de linha
+  return String(t||"").split("\n").map((l,i)=>{
+    const partes = l.split(/(\*\*[^*]+\*\*)/g).map((x,j)=>x.startsWith("**")&&x.endsWith("**")?<b key={j}>{x.slice(2,-2)}</b>:x);
+    if(/^#{1,4}\s/.test(l)) return <div key={i} style={{fontWeight:800,fontSize:15,margin:"10px 0 4px"}}>{l.replace(/^#+\s/,"")}</div>;
+    if(/^\s*[-•*]\s/.test(l)) return <div key={i} style={{paddingLeft:14,position:"relative",margin:"3px 0"}}><span style={{position:"absolute",left:0,color:S.ciano}}>•</span>{partes.map((x,j)=>typeof x==="string"?x.replace(/^\s*[-•*]\s/,""):x)}</div>;
+    return <div key={i} style={{minHeight:l.trim()?undefined:8}}>{partes}</div>;
+  });
+}
+function AssistenteIA({usuario}) {
+  const [msgs, setMsgs] = useState(()=>{ try{ return JSON.parse(localStorage.getItem("assistente_msgs")||"[]"); }catch(e){ return []; } });
+  const [texto, setTexto] = useState("");
+  const [pensando, setPensando] = useState(false);
+  const largoA = useLargo();
+  const fim = useRef(null);
+  useEffect(()=>{ try{ localStorage.setItem("assistente_msgs",JSON.stringify(msgs.slice(-40))); }catch(e){} fim.current?.scrollIntoView({behavior:"smooth"}); },[msgs,pensando]);
+  const enviar = async (t) => {
+    const q = (t??texto).trim(); if(!q||pensando) return;
+    const nova = [...msgs,{role:"user",content:q}];
+    setMsgs(nova); setTexto(""); setPensando(true);
+    try {
+      const r = await fetch("/api/assistente",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mensagens:nova,usuario:usuario.nome})});
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
+      setMsgs(m=>[...m,{role:"assistant",content:d.resposta}]);
+    } catch(e){ setMsgs(m=>[...m,{role:"assistant",content:"⚠️ Não consegui responder: "+e.message,erro:true}]); }
+    setPensando(false);
+  };
+  return (
+    <div style={{padding:"0 16px",display:"flex",flexDirection:"column",minHeight:largoA?"calc(100vh - 36px)":"calc(100vh - 200px)",maxWidth:1000,margin:"0 auto"}}>
+      <div style={{display:"flex",alignItems:"center",gap:10,margin:"6px 0 14px"}}>
+        <span style={{width:42,height:42,borderRadius:14,background:"linear-gradient(135deg,#7C3AED,#1F6BFF)",display:"grid",placeItems:"center",fontSize:22}}>🤖</span>
+        <div style={{flex:1}}><div style={{fontWeight:900,fontSize:18,color:S.txt}}>Assistente IA</div><div style={{fontSize:12,color:S.sub}}>Lê seus pedidos, pagamentos, CRM e conversas. Só consulta, não altera nada.</div></div>
+        {msgs.length>0&&<button onClick={()=>setMsgs([])} style={{background:"none",border:"1px solid "+S.borda,color:S.sub,borderRadius:10,padding:"6px 10px",fontSize:12,cursor:"pointer"}}>🧹 Nova conversa</button>}
+      </div>
+      {msgs.length===0&&(
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(240px,1fr))",gap:10,marginBottom:16}}>
+          {SUGESTOES_IA.map(q=><button key={q} onClick={()=>enviar(q)} style={{textAlign:"left",background:"linear-gradient(180deg,#14296A,#10225A)",border:"1px solid "+S.borda,borderRadius:14,padding:"14px 16px",color:S.txt,fontSize:14,cursor:"pointer",lineHeight:1.4}}>💡 {q}</button>)}
+        </div>
+      )}
+      <div style={{flex:1}}>
+        {msgs.map((m,i)=>(
+          <div key={i} style={{display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start",marginBottom:10}}>
+            <div style={{maxWidth:m.role==="user"?"80%":"100%",background:m.role==="user"?"linear-gradient(135deg,#1F6BFF,#2F8BFF)":"linear-gradient(180deg,#14296A,#10225A)",border:"1px solid "+(m.role==="user"?"#1F6BFF":m.erro?"#EF4444":S.borda),borderRadius:16,padding:"11px 15px",color:S.txt,fontSize:14.5,lineHeight:1.5,whiteSpace:m.role==="user"?"pre-wrap":undefined}}>
+              {m.role==="user"?m.content:renderMd(m.content)}
+            </div>
+          </div>
+        ))}
+        {pensando&&<div style={{color:S.sub,fontSize:14,padding:"6px 2px"}}>🤖 Analisando os dados…</div>}
+        <div ref={fim}/>
+      </div>
+      <div style={{position:"sticky",bottom:largoA?0:96,background:S.bg,padding:"10px 0",display:"flex",gap:8}}>
+        <textarea value={texto} onChange={e=>setTexto(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();enviar();}}} rows={2}
+          placeholder="Pergunte sobre vendas, clientes, cobranças, atendimento…" style={{flex:1,minWidth:0,background:S.card2,border:"1px solid "+S.borda,borderRadius:14,padding:"11px 14px",color:S.txt,fontSize:14,fontFamily:"inherit",resize:"none",outline:"none"}}/>
+        <button onClick={()=>enviar()} disabled={pensando||!texto.trim()} style={{background:S.grad,color:"#fff",border:"none",borderRadius:14,padding:"0 18px",fontWeight:800,cursor:"pointer",opacity:pensando||!texto.trim()?0.5:1}}>Enviar</button>
+      </div>
+    </div>
+  );
+}
+
 function CRM({usuario, onCriarPedido}) {
   const [leads, setLeads] = useState([]);
   const [carregando, setCarregando] = useState(true);
@@ -1854,7 +1923,7 @@ function CRM({usuario, onCriarPedido}) {
       {!carregando&&!erro&&leads.length===0&&<Card><div style={{color:S.dim,fontSize:13,textAlign:"center"}}>Nenhuma conversa ainda. Assim que o webhook da YCloud estiver ligado, cada mensagem nova do 99966-8902 aparece aqui sozinha.</div></Card>}
 
       <div style={split?{display:"grid",gridTemplateColumns:"380px 1fr",gap:16,alignItems:"start"}:{}}>
-      <div style={split?{height:"calc(100vh - 300px)",overflowY:"auto",paddingRight:4}:{}}>
+      <div style={split?{height:"calc(100vh - 190px)",overflowY:"auto",paddingRight:4}:{}}>
       {modo==="conversas" && lista.map(l=>{
         const e = etapaDe(l.etapa);
         return (
@@ -1877,7 +1946,7 @@ function CRM({usuario, onCriarPedido}) {
 
       </div>
       {split && (
-        <div style={{height:"calc(100vh - 300px)",overflow:"hidden",background:S.bg,border:"1px solid "+S.borda,borderRadius:16,position:"relative"}}>
+        <div style={{height:"calc(100vh - 190px)",overflow:"hidden",background:S.bg,border:"1px solid "+S.borda,borderRadius:16,position:"relative"}}>
           {sel ? <LeadDetalhe key={sel} painel lead={leads.find(l=>l.telefone===sel)||{telefone:sel}} usuario={usuario}
                    onVoltar={()=>{setSel(null);carregar();}} onSalvo={carregar} onCriarPedido={onCriarPedido}/>
                : <div style={{height:"100%",display:"flex",alignItems:"center",justifyContent:"center",color:S.dim,fontSize:14}}>👈 Escolha uma conversa</div>}
@@ -2126,6 +2195,7 @@ function PainelRecompra({pedidos, onAtualizar, onSelecionar, onRepetir}) {
 
 // ── LISTA PEDIDOS ─────────────────────────────────────────────────────────────
 function ListaPedidos({pedidos: todos, usuario, onSelecionar, tipo="baldinhos"}) {
+  const largoL = useLargo();
   const pedidos = todos.filter(p=>tipo==="copos"?ehCopos(p):!ehCopos(p));
   const [busca, setBusca] = useState("");
   const [filtro, setFiltro] = useState("producao");
@@ -2185,7 +2255,7 @@ function ListaPedidos({pedidos: todos, usuario, onSelecionar, tipo="baldinhos"})
         </div>
       )}
 
-      <div style={{padding:"0 16px"}}>
+      <div style={largoL?{padding:"0 16px",display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(360px,1fr))",gap:"0 14px",alignItems:"start"}:{padding:"0 16px"}}>
         {lista.map(p=>{
           const sf2 = sfin(p);
           const totalPago = (p.entradas||[]).reduce((s,e)=>s+(e.valor||0),0);
@@ -2320,7 +2390,7 @@ function Dashboard({pedidos: todos, usuario}) {
         </div>
       )}
 
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:14}}>
         {[
           {l:"Faturamento",v:fmt(fat),c:S.verde},
           {l:"Recebido",v:fmt(recebido),c:"#10B981"},
@@ -2338,7 +2408,7 @@ function Dashboard({pedidos: todos, usuario}) {
 
       {usuario.role==="admin"&&(
         <>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14}}>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:12,marginBottom:14}}>
             <div style={{background:S.card,borderRadius:16,padding:16}}>
               <div style={{fontSize:12,color:S.dim,marginBottom:6}}>Ag. envio</div>
               <div style={{fontSize:26,fontWeight:800,color:"#EF4444"}}>{agEnvio}</div>
@@ -2699,6 +2769,7 @@ function NfeAvulsa() {
 // ── APP ───────────────────────────────────────────────────────────────────────
 export default function App() {
   const largoApp = useLargo();
+  useEffect(()=>{ document.body.style.margin="0"; document.body.style.background=S.bg; document.body.style.fontFamily="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif"; },[]);
   const [usuario, setUsuario] = useState(null);
   const [pedidos, setPedidos] = useState([]);
   const [tela, setTela] = useState("pedidos");
@@ -2788,27 +2859,20 @@ export default function App() {
 
   const pedidoAtivo = pedSel || pedSelRef.current;
 
-  if(subTela==="novo") return <FormPedido usuario={usuario} tipo={aba} onSalvar={(p)=>{setRepetir(null);onSalvarPedido(p);}} onCancelar={()=>{setRepetir(null);setSubTela(null);}} pedidoInicial={repetir||undefined}/>;
-  if(subTela==="editar"&&pedidoAtivo) return <FormPedido usuario={usuario} pedidoInicial={pedidoAtivo} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>;
-  if(subTela==="detalhe"&&pedidoAtivo) return <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario} todos={pedidos}/>;
+  const sub = subTela==="novo" ? <FormPedido usuario={usuario} tipo={aba} onSalvar={(p)=>{setRepetir(null);onSalvarPedido(p);}} onCancelar={()=>{setRepetir(null);setSubTela(null);}} pedidoInicial={repetir||undefined}/>
+    : (subTela==="editar"&&pedidoAtivo) ? <FormPedido usuario={usuario} pedidoInicial={pedidoAtivo} onSalvar={onSalvarPedido} onCancelar={()=>setSubTela(null)}/>
+    : (subTela==="detalhe"&&pedidoAtivo) ? <DetalhePedido pedido={pedidoAtivo} onVoltar={()=>{setSubTela(null);setPedSel(null);pedSelRef.current=null;}} onAtualizar={onAtualizar} onEditar={()=>setSubTela("editar")} onDeletar={deletarPedido} usuario={usuario} todos={pedidos}/>
+    : null;
+  if(sub && !largoApp) return sub;
 
-  return (
-    <div style={{background:"radial-gradient(900px 500px at 85% -10%,#1b3a9e66,transparent),"+S.bg,minHeight:"100vh",maxWidth:largoApp&&tela==="crm"?1400:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
-      <div style={{background:"#0A1640ee",backdropFilter:"blur(10px)",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,zIndex:50,borderBottom:"1px solid "+S.borda}}>
-        <div style={{display:"flex",alignItems:"center",gap:10}}>
-          <span style={{fontSize:26}}>🪣</span>
-          <div>
-            <div style={{fontSize:15,fontWeight:900,letterSpacing:-0.3,whiteSpace:"nowrap",background:S.grad,WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>MACHADO SISTEMAS</div>
-            <div style={{fontSize:9,color:S.dim,letterSpacing:0}}>v2.2</div>
-            <div style={{fontSize:11,color:S.dim}}>Olá, {usuario.nome}! 👋</div>
-          </div>
-        </div>
-        <div style={{display:"flex",gap:8,alignItems:"center"}}>
-          <button onClick={()=>{setTela("pedidos");setSubTela("novo");}} style={{background:S.grad,color:"#fff",border:"none",borderRadius:12,padding:"9px 14px",fontWeight:800,fontSize:14,whiteSpace:"nowrap",cursor:"pointer",boxShadow:"0 6px 18px #1F6BFF55"}}>+ Novo {aba==="copos"?"🥤":"🪣"}</button>
-          <button onClick={()=>setUsuario(null)} style={{background:"none",border:"none",color:S.dim,fontSize:20,cursor:"pointer",padding:4}}>⎋</button>
-        </div>
-      </div>
-
+  const NAV = [
+          {id:"pedidos",icon:"📦",l:"Pedidos"},
+          {id:"crm",icon:"💬",l:"CRM"},
+          ...(usuario.role==="admin"?[{id:"assistente",icon:"🤖",l:"Assistente"}]:[]),
+          ...(usuario.role==="admin"?[{id:"dashboard",icon:"📊",l:"Relatórios"}]:[]),
+          ...(usuario.role==="admin"?[{id:"nfeavulsa",icon:"🧾",l:"NF-e"}]:[]),
+        ];
+  const conteudo = (
       <div style={{paddingBottom:96}}>
         {loading ? (
           <div style={{textAlign:"center",padding:60,color:S.dim}}>
@@ -2835,19 +2899,59 @@ export default function App() {
                 kits: copos?[novoCopo()]:[{tam:4,qtd:1,volt:"220v"}]});
               setAba(copos?"copos":"baldinhos"); setTela("pedidos"); setSubTela("novo");
             }}/>}
+            {tela==="assistente"&&usuario.role==="admin"&&<AssistenteIA usuario={usuario}/>}
             {tela==="dashboard"&&<Dashboard pedidos={pedidos} usuario={usuario}/>}
             {tela==="nfeavulsa"&&usuario.role==="admin"&&<NfeAvulsa/>}
           </>
         )}
       </div>
+  );
+  if(largoApp) return (
+    <div style={{background:"radial-gradient(1100px 600px at 85% -10%,#1b3a9e66,transparent),"+S.bg,minHeight:"100vh",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
+      <aside style={{position:"fixed",top:0,left:0,bottom:0,width:240,background:"#08123A",borderRight:"1px solid "+S.borda,padding:"22px 16px",display:"flex",flexDirection:"column",gap:6,boxSizing:"border-box",zIndex:60}}>
+        <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:22}}>
+          <span style={{width:40,height:40,borderRadius:12,background:S.grad,display:"grid",placeItems:"center",fontSize:22}}>🪣</span>
+          <div><div style={{fontWeight:900,fontSize:15,color:S.txt,lineHeight:1.1}}>Machado<br/>Sistemas</div></div>
+        </div>
+        <button onClick={()=>{setTela("pedidos");setSubTela("novo");}} style={{background:S.grad,color:"#fff",border:"none",borderRadius:12,padding:"11px 0",fontWeight:800,fontSize:14,cursor:"pointer",boxShadow:"0 6px 18px #1F6BFF55",marginBottom:14}}>+ Novo pedido {aba==="copos"?"🥤":"🪣"}</button>
+        {NAV.map(n=>(
+          <button key={n.id} onClick={()=>{setTela(n.id);setSubTela(null);}} style={{display:"flex",alignItems:"center",gap:10,padding:"11px 12px",borderRadius:12,border:"none",cursor:"pointer",textAlign:"left",fontSize:14,fontWeight:700,
+            background:tela===n.id&&!sub?"linear-gradient(90deg,#1F6BFF40,transparent)":"none",color:tela===n.id&&!sub?"#fff":S.sub,borderLeft:"3px solid "+(tela===n.id&&!sub?S.ciano:"transparent")}}>
+            <span style={{fontSize:18}}>{n.icon}</span>{n.l}
+          </button>
+        ))}
+        <div style={{flex:1}}/>
+        <div style={{borderTop:"1px solid "+S.borda,paddingTop:12,display:"flex",alignItems:"center",gap:10}}>
+          <span style={{width:34,height:34,borderRadius:"50%",background:S.grad,display:"grid",placeItems:"center",fontWeight:900,color:"#fff"}}>{(usuario.nome||"?")[0]}</span>
+          <div style={{flex:1,fontSize:13,color:S.txt,fontWeight:700}}>{usuario.nome}<div style={{fontSize:11,color:S.dim,fontWeight:400}}>v2.2</div></div>
+          <button onClick={()=>setUsuario(null)} title="Sair" style={{background:"none",border:"none",color:S.dim,fontSize:18,cursor:"pointer"}}>⎋</button>
+        </div>
+      </aside>
+      <main style={{marginLeft:240,padding:"18px 28px 30px",minWidth:0}}>
+        {sub ? <div style={{maxWidth:1000,margin:"0 auto"}}>{sub}</div> : conteudo}
+      </main>
+    </div>
+  );
+  return (
+    <div style={{background:"radial-gradient(900px 500px at 85% -10%,#1b3a9e66,transparent),"+S.bg,minHeight:"100vh",maxWidth:largoApp&&tela==="crm"?1400:600,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif"}}>
+      <div style={{background:"#0A1640ee",backdropFilter:"blur(10px)",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",position:"sticky",top:0,zIndex:50,borderBottom:"1px solid "+S.borda}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <span style={{fontSize:26}}>🪣</span>
+          <div>
+            <div style={{fontSize:15,fontWeight:900,letterSpacing:-0.3,whiteSpace:"nowrap",background:S.grad,WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent"}}>MACHADO SISTEMAS</div>
+            <div style={{fontSize:9,color:S.dim,letterSpacing:0}}>v2.2</div>
+            <div style={{fontSize:11,color:S.dim}}>Olá, {usuario.nome}! 👋</div>
+          </div>
+        </div>
+        <div style={{display:"flex",gap:8,alignItems:"center"}}>
+          <button onClick={()=>{setTela("pedidos");setSubTela("novo");}} style={{background:S.grad,color:"#fff",border:"none",borderRadius:12,padding:"9px 14px",fontWeight:800,fontSize:14,whiteSpace:"nowrap",cursor:"pointer",boxShadow:"0 6px 18px #1F6BFF55"}}>+ Novo {aba==="copos"?"🥤":"🪣"}</button>
+          <button onClick={()=>setUsuario(null)} style={{background:"none",border:"none",color:S.dim,fontSize:20,cursor:"pointer",padding:4}}>⎋</button>
+        </div>
+      </div>
 
+      {conteudo}
       <div style={{position:"fixed",bottom:12,left:"50%",transform:"translateX(-50%)",width:"calc(100% - 24px)",maxWidth:largoApp&&tela==="crm"?1376:576,background:"#0D1B52f2",backdropFilter:"blur(12px)",border:"1px solid "+S.borda,borderRadius:22,boxShadow:"0 10px 30px #00000066",display:"flex",zIndex:50,padding:"4px 0"}}>
-        {[
-          {id:"pedidos",icon:"📦",l:"Pedidos"},
-          {id:"crm",icon:"💬",l:"CRM"},
-          ...(usuario.role==="admin"?[{id:"dashboard",icon:"📊",l:"Relatórios"}]:[]),
-          ...(usuario.role==="admin"?[{id:"nfeavulsa",icon:"🧾",l:"NF-e"}]:[]),
-        ].map(n=>(
+        {NAV.map(n=>(
           <button key={n.id} onClick={()=>setTela(n.id)} style={{
             flex:1,background:"none",border:"none",padding:"8px 0",cursor:"pointer",
             color:tela===n.id?"#fff":S.dim,display:"flex",flexDirection:"column",alignItems:"center",gap:3,
