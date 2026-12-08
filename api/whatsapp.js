@@ -12,6 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { analisarLead } from './ia.js';
+import { sdrDeveResponder } from './sdr.js';
 
 const env = (k, padrao = '') => process.env[k] || padrao;
 const SENHA = () => env('CRON_SECRET') || env('CRON_SECRET_KEY');
@@ -79,12 +80,51 @@ async function registrar({ msgId, telefone, nome, direcao, origem, usuario, tipo
 }
 
 // ── Webhook da YCloud ──────────────────────────────────────────────────────
+// ── Transcrição de áudio (OpenAI) ──
+// Baixa o áudio do YCloud e transcreve. Se der qualquer erro, fica só "🎤 Áudio" (nunca derruba o webhook).
+async function baixarMidia(link) {
+  for (const h of [{ 'X-API-Key': env('YCLOUD_API_KEY') }, {}]) {
+    const r = await fetch(link, { headers: h }).catch(() => null);
+    if (r && r.ok) return { buf: await r.arrayBuffer(), mime: r.headers.get('content-type') || 'audio/ogg' };
+  }
+  throw new Error('não consegui baixar o áudio');
+}
+async function transcrever(m) {
+  const a = m.audio || m.voice || {};
+  const link = a.link || a.url;
+  if (!link || !env('OPENAI_API_KEY')) return null;
+  const { buf, mime } = await baixarMidia(link);
+  if (buf.byteLength > 24e6) return null; // limite da OpenAI (25 MB)
+  const ext = /mpeg|mp3/.test(mime) ? 'mp3' : /mp4|m4a|aac/.test(mime) ? 'm4a' : /wav/.test(mime) ? 'wav' : 'ogg';
+  for (const modelo of ['gpt-4o-mini-transcribe', 'whisper-1']) {
+    const fd = new FormData();
+    fd.append('file', new Blob([buf], { type: mime }), `audio.${ext}`);
+    fd.append('model', modelo);
+    fd.append('language', 'pt');
+    const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: `Bearer ${env('OPENAI_API_KEY')}` }, body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.text) return d.text.trim();
+  }
+  return null;
+}
+async function textoComAudio(m) {
+  const base = textoDe(m);
+  if (m.type !== 'audio') return base;
+  try { const t = await transcrever(m); return t ? `🎤 Áudio: "${t}"` : base; }
+  catch (e) { console.log('Transcrição:', e.message); return base; }
+}
+
 async function webhook(ev) {
   const tipo = ev?.type || '';
   if (tipo === 'whatsapp.inbound_message.received') {
     const m = ev.whatsappInboundMessage || {};
     await registrar({ msgId: m.wamid || m.id, telefone: m.from, nome: m.customerProfile?.name, direcao: 'entrada',
-      origem: 'cliente', tipo: m.type, texto: textoDe(m), quando: m.sendTime || ev.createTime, raw: m });
+      origem: 'cliente', tipo: m.type, texto: await textoComAudio(m), quando: m.sendTime || ev.createTime, raw: m });
+    // SDR com IA — MODO TESTE: só responde números da lista de teste (CRM → IA → SDR)
+    try {
+      const resp = await sdrDeveResponder(m.from);
+      if (resp) await enviar({ telefone: m.from, texto: resp, usuario: '🤖 SDR IA' });
+    } catch (e) { await sb('/crm_eventos', { method: 'POST', body: JSON.stringify({ tipo: 'sdr-erro', raw: { erro: e.message, de: m.from } }) }).catch(() => {}); }
     // IA analisa a conversa (no máx. 1x a cada 2 min por cliente, para não gastar à toa)
     try {
       const tel = soDig(m.from);
@@ -107,7 +147,7 @@ async function webhook(ev) {
       return 'eco-status';
     }
     await registrar({ msgId: m.wamid || m.id, telefone: m.to, direcao: 'saida', origem: 'app', tipo: m.type,
-      texto: textoDe(m), status: m.status, quando: m.sendTime || m.createTime || ev.createTime, raw: m });
+      texto: await textoComAudio(m), status: m.status, quando: m.sendTime || m.createTime || ev.createTime, raw: m });
     // IA também reavalia quando a equipe responde pelo celular (só analisa, não envia nada)
     try {
       const tel = soDig(m.to);
