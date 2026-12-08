@@ -93,9 +93,15 @@ async function webhook(ev) {
     } catch (e) { console.log('IA:', e.message); }
     return 'entrada';
   }
-  if (tipo.startsWith('whatsapp.echo_message') || tipo.includes('smb') ) {
+  if (tipo.startsWith('whatsapp.echo_message') || tipo === 'whatsapp.smb.message.echoes') {
     // mensagem enviada pelo app WhatsApp Business do celular (coexistência)
-    const m = ev.whatsappMessage || ev.whatsappInboundMessage || {};
+    // o YCloud manda o objeto da mensagem com nomes diferentes conforme o evento: pega o primeiro que pareça mensagem
+    const achar = (o) => (o && typeof o === 'object' && (o.to || o.wamid) ? o : null);
+    let m = ev.whatsappMessage || ev.whatsappSmbMessageEchoes || ev.whatsappMessageEcho || ev.whatsappInboundMessage;
+    if (!achar(m)) m = Object.values(ev).map((v) => (Array.isArray(v) ? v[0] : v)).find(achar) || {};
+    if (Array.isArray(m.messageEchoes)) m = m.messageEchoes[0] || m;
+    if (tipo === 'whatsapp.smb.message.echoes') await sb('/crm_eventos', { method: 'POST', body: JSON.stringify({ tipo, raw: ev }) }).catch(() => {}); // cópia p/ conferência
+    if (!m.to) return 'eco-sem-destino';
     if (tipo.endsWith('.updated')) {
       if (m.wamid || m.id) await sb(`/crm_mensagens?msg_id=eq.${encodeURIComponent(m.wamid || m.id)}`, { method: 'PATCH', body: JSON.stringify({ status: m.status }) }).catch(() => {});
       return 'eco-status';
