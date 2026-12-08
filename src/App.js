@@ -1901,11 +1901,22 @@ function AssistenteIA({usuario}) {
 }
 
 // ── Prospecção (agente SDR): lista de lojas achadas no Google Maps ──
-const TERMOS_PROSP = ["sorveteria","sorvete self-service","açaiteria","açaí self-service","gelateria","paleteria"];
-const msgProsp = (p, usuario) => `Olá, tudo bem? Aqui é ${usuario?.nome==="Felipe"?"o Felipe":"a "+(usuario?.nome||"Yasmin")}, da Machado Sistemas 😊 Vi a ${p.nome} no Google e queria te apresentar nossos baldinhos automáticos para açaí e sorvete (homologados na rede The Best Açaí) e também copos e potes personalizados com a sua marca. Posso te mandar umas fotos e valores?`;
+const SEGMENTOS_PROSP = {
+  sorvete: {l:"🍦 Sorveterias e açaí", d:"Baldinhos + copos/potes", termos:["sorveteria","sorvete self-service","açaiteria","açaí self-service","gelateria","paleteria"], padrao:["sorveteria","sorvete self-service","açaiteria"]},
+  copos:   {l:"🥤 Restaurantes e lanches", d:"Copos personalizados", termos:["hamburgueria","pizzaria","lanchonete","restaurante","cafeteria","casa de sucos","milkshake","food truck"], padrao:["hamburgueria","pizzaria","lanchonete"]},
+};
+const msgProsp = (p, usuario) => {
+  const eu = usuario?.nome==="Felipe"?"o Felipe":"a "+(usuario?.nome||"Yasmin");
+  return p.segmento==="copos"
+    ? `Olá, tudo bem? Aqui é ${eu}, da Machado Sistemas 😊 Vi a ${p.nome} no Google e queria te apresentar nossos copos de papel personalizados com a sua marca — ótimos para refrigerante, suco e milkshake no salão e no delivery, e a sua logo vai junto em cada pedido. Posso te mandar fotos e valores?`
+    : `Olá, tudo bem? Aqui é ${eu}, da Machado Sistemas 😊 Vi a ${p.nome} no Google e queria te apresentar nossos baldinhos automáticos para açaí e sorvete (homologados na rede The Best Açaí) e também copos e potes personalizados com a sua marca. Posso te mandar umas fotos e valores?`;
+};
 function Prospeccao({usuario, onVirouLead}) {
   const [cidade, setCidade] = useState(()=>{ try{return localStorage.getItem("prosp_cidade")||"";}catch(e){return "";} });
-  const [termos, setTermos] = useState(["sorveteria","sorvete self-service","açaiteria"]);
+  const [segmento, setSegmento] = useState("sorvete");
+  const [termos, setTermos] = useState(SEGMENTOS_PROSP.sorvete.padrao);
+  const [verSeg, setVerSeg] = useState("todos");
+  const trocarSeg = (v) => { setSegmento(v); setTermos(SEGMENTOS_PROSP[v].padrao); };
   const [buscando, setBuscando] = useState(false);
   const [aviso, setAviso] = useState("");
   const [lista, setLista] = useState([]);
@@ -1918,10 +1929,10 @@ function Prospeccao({usuario, onVirouLead}) {
     try{localStorage.setItem("prosp_cidade",cidade);}catch(e){}
     setBuscando(true); setAviso("");
     try {
-      const r = await fetch("/api/prospectar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cidade,termos})});
+      const r = await fetch("/api/prospectar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cidade,termos,segmento})});
       const d = await r.json().catch(()=>({}));
       if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
-      setAviso(`✅ ${d.encontrados} lojas encontradas · ${d.novos} novas na lista · ${d.clientes} já são clientes/leads · ${d.repetidos} já estavam na lista`);
+      setAviso(`✅ ${d.novos} lojas novas na lista na lista · ${d.clientes} já são clientes/leads · ${d.repetidos} já estavam na lista · ${d.descartados} ignoradas (fora do segmento) · ${d.foraCidade} de outras cidades${d.limpos?` · ${d.limpos} removidas da lista antiga`:""}`);
       setFiltro("novo"); await carregar();
     } catch(e){ setAviso("⚠️ "+e.message); }
     setBuscando(false);
@@ -1939,7 +1950,7 @@ function Prospeccao({usuario, onVirouLead}) {
   };
   const cont = (st) => lista.filter(x=>(x.status||"novo")===st).length;
   const q = busca.trim().toLowerCase();
-  const vis = lista.filter(x=>(x.status||"novo")===filtro).filter(x=>!q||(x.nome||"").toLowerCase().includes(q)||(x.cidade||"").toLowerCase().includes(q));
+  const vis = lista.filter(x=>verSeg==="todos"||(x.segmento||"sorvete")===verSeg).filter(x=>(x.status||"novo")===filtro).filter(x=>!q||(x.nome||"").toLowerCase().includes(q)||(x.cidade||"").toLowerCase().includes(q));
   const chip = (on) => ({background:on?S.grad:S.card,color:on?"#fff":S.sub,border:"1px solid "+(on?"transparent":S.borda),borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer"});
   return (
     <div>
@@ -1947,14 +1958,24 @@ function Prospeccao({usuario, onVirouLead}) {
         <div style={{fontWeight:800,color:S.txt,marginBottom:4}}>🎯 Buscar lojas no Google Maps</div>
         <div style={{fontSize:12,color:S.sub,marginBottom:10}}>O agente busca, tira quem já é cliente ou já está no CRM e ordena pelas melhores oportunidades. Ele não manda mensagem para ninguém.</div>
         <input value={cidade} onChange={e=>setCidade(e.target.value)} placeholder="Cidade e estado (ex: Criciúma SC)" style={{width:"100%",boxSizing:"border-box",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,outline:"none",marginBottom:10}}/>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10}}>
+          {Object.entries(SEGMENTOS_PROSP).map(([v,g])=>(
+            <button key={v} onClick={()=>trocarSeg(v)} style={{textAlign:"left",background:segmento===v?"linear-gradient(135deg,#1F6BFF40,#3FD0FF20)":S.card2,border:"1px solid "+(segmento===v?S.ciano:S.borda),borderRadius:12,padding:"10px 12px",cursor:"pointer",color:S.txt}}>
+              <div style={{fontWeight:800,fontSize:14}}>{g.l}</div><div style={{fontSize:12,color:S.sub}}>{g.d}</div>
+            </button>
+          ))}
+        </div>
         <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
-          {TERMOS_PROSP.map(t=><button key={t} onClick={()=>setTermos(x=>x.includes(t)?x.filter(y=>y!==t):[...x,t])} style={chip(termos.includes(t))}>{termos.includes(t)?"✓ ":""}{t}</button>)}
+          {SEGMENTOS_PROSP[segmento].termos.map(t=><button key={t} onClick={()=>setTermos(x=>x.includes(t)?x.filter(y=>y!==t):[...x,t])} style={chip(termos.includes(t))}>{termos.includes(t)?"✓ ":""}{t}</button>)}
         </div>
         <Btn full onClick={buscar} disabled={buscando||!cidade.trim()||!termos.length}>{buscando?"Buscando no Google Maps…":"🔎 Buscar lojas"}</Btn>
         {aviso&&<div style={{fontSize:13,marginTop:10,color:aviso.startsWith("✅")?S.ciano:"#F59E0B"}}>{aviso}</div>}
       </Card>
       <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
         {[{v:"novo",l:"🆕 Para contatar"},{v:"contatado",l:"📨 Contatados"},{v:"lead",l:"✅ Viraram lead"},{v:"descartado",l:"❌ Descartados"}].map(f=><button key={f.v} onClick={()=>setFiltro(f.v)} style={chip(filtro===f.v)}>{f.l} <span style={{opacity:.75}}>{cont(f.v)}</span></button>)}
+      </div>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
+        {[{v:"todos",l:"Todos os segmentos"},{v:"sorvete",l:"🍦 Sorvete/açaí"},{v:"copos",l:"🥤 Restaurantes"}].map(f=><button key={f.v} onClick={()=>setVerSeg(f.v)} style={chip(verSeg===f.v)}>{f.l}</button>)}
       </div>
       <input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Filtrar por nome ou cidade" style={{width:"100%",boxSizing:"border-box",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"10px 14px",color:S.txt,fontSize:14,marginBottom:12,outline:"none"}}/>
       {vis.length===0&&<Card><div style={{color:S.dim,fontSize:13,textAlign:"center"}}>Nada aqui. {filtro==="novo"?"Faça uma busca acima.":""}</div></Card>}
@@ -1969,7 +1990,7 @@ function Prospeccao({usuario, onVirouLead}) {
               <span style={{background:p.score>=60?"#FF2E9322":p.score>=40?"#FF8A0022":"#ffffff14",color:p.score>=60?S.rosa:p.score>=40?S.laranja:S.sub,borderRadius:999,padding:"2px 9px",fontSize:12,fontWeight:800,whiteSpace:"nowrap"}}>{p.score} pts</span>
             </div>
             <div style={{fontSize:12,color:S.sub,margin:"4px 0"}}>{[p.cidade,p.uf].filter(Boolean).join("-")} · {p.telefone||"sem telefone"}{p.nota?` · ⭐ ${p.nota} (${p.avaliacoes})`:""}</div>
-            {p.motivo&&<div style={{fontSize:12,color:S.ciano,marginBottom:8}}>{p.motivo}</div>}
+            {p.motivo&&<div style={{fontSize:12,color:S.ciano,marginBottom:8}}>{(p.segmento==="copos"?"🥤 ":"🍦 ")}{p.motivo}</div>}
             <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
               {wa&&<a href={wa} target="_blank" rel="noreferrer" onClick={()=>p.status==="novo"&&mudar(p,"contatado")} style={{...bt,background:"#25D366",color:"#062"}}>💬 WhatsApp</a>}
               {p.telefone&&<a href={`tel:${p.telefone_intl?"+"+p.telefone_intl:p.telefone}`} style={{...bt,background:"#ffffff14",color:S.txt}}>📞 Ligar</a>}
