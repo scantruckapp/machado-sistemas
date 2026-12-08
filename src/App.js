@@ -1585,6 +1585,7 @@ const ETAPAS = [
   {v:"perdido",    l:"❌ Perdido",           c:"#EF4444"},
 ];
 const INTERESSES = [{v:"copos",l:"🥤 Copos/potes"},{v:"baldinhos",l:"🪣 Baldinhos"},{v:"ambos",l:"Os dois"}];
+const produtoDe = (l) => { const v = l?.interesse || l?.ia?.interesse; return ["copos","baldinhos","ambos"].includes(v) ? v : null; };
 const etapaDe = (v) => ETAPAS.find(e=>e.v===v) || ETAPAS[0];
 const telBonito = (t) => { const d=String(t||""); return d.startsWith("55") ? montarTel("55", d.slice(2)) : "+"+d; };
 const quando = (iso) => {
@@ -1899,12 +1900,101 @@ function AssistenteIA({usuario}) {
   );
 }
 
+// ── Prospecção (agente SDR): lista de lojas achadas no Google Maps ──
+const TERMOS_PROSP = ["sorveteria","sorvete self-service","açaiteria","açaí self-service","gelateria","paleteria"];
+const msgProsp = (p, usuario) => `Olá, tudo bem? Aqui é ${usuario?.nome==="Felipe"?"o Felipe":"a "+(usuario?.nome||"Yasmin")}, da Machado Sistemas 😊 Vi a ${p.nome} no Google e queria te apresentar nossos baldinhos automáticos para açaí e sorvete (homologados na rede The Best Açaí) e também copos e potes personalizados com a sua marca. Posso te mandar umas fotos e valores?`;
+function Prospeccao({usuario, onVirouLead}) {
+  const [cidade, setCidade] = useState(()=>{ try{return localStorage.getItem("prosp_cidade")||"";}catch(e){return "";} });
+  const [termos, setTermos] = useState(["sorveteria","sorvete self-service","açaiteria"]);
+  const [buscando, setBuscando] = useState(false);
+  const [aviso, setAviso] = useState("");
+  const [lista, setLista] = useState([]);
+  const [filtro, setFiltro] = useState("novo");
+  const [busca, setBusca] = useState("");
+  const carregar = async () => { try { setLista(await sbFetch("/crm_prospects?select=*&order=score.desc,avaliacoes.desc&limit=1000",{headers:{Prefer:""}})); } catch(e){ setAviso("⚠️ "+e.message+(/crm_prospects/.test(e.message)?" (rodar supabase-prospeccao.sql)":"")); } };
+  useEffect(()=>{ carregar(); },[]);
+  const buscar = async () => {
+    if(!cidade.trim()||!termos.length) return;
+    try{localStorage.setItem("prosp_cidade",cidade);}catch(e){}
+    setBuscando(true); setAviso("");
+    try {
+      const r = await fetch("/api/prospectar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({cidade,termos})});
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
+      setAviso(`✅ ${d.encontrados} lojas encontradas · ${d.novos} novas na lista · ${d.clientes} já são clientes/leads · ${d.repetidos} já estavam na lista`);
+      setFiltro("novo"); await carregar();
+    } catch(e){ setAviso("⚠️ "+e.message); }
+    setBuscando(false);
+  };
+  const mudar = async (p, status) => {
+    setLista(l=>l.map(x=>x.place_id===p.place_id?{...x,status}:x));
+    try { await sbFetch(`/crm_prospects?place_id=eq.${encodeURIComponent(p.place_id)}`,{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({status,atualizado_em:new Date().toISOString()})}); } catch(e){ alert(e.message); }
+  };
+  const virarLead = async (p) => {
+    const tel = p.telefone_intl || ("55"+String(p.telefone).replace(/\D/g,"").replace(/^0/,""));
+    try {
+      await sbFetch("/crm_leads?on_conflict=telefone",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify({telefone:tel,nome:p.nome,loja:p.nome,cidade:[p.cidade,p.uf].filter(Boolean).join("-"),etapa:"novo",notas:`Prospecção Google Maps · ${p.motivo||""}\n${p.endereco||""}`,ultima_msg_em:new Date().toISOString()})});
+      await mudar(p,"lead"); onVirouLead&&onVirouLead();
+    } catch(e){ alert("Erro: "+e.message); }
+  };
+  const cont = (st) => lista.filter(x=>(x.status||"novo")===st).length;
+  const q = busca.trim().toLowerCase();
+  const vis = lista.filter(x=>(x.status||"novo")===filtro).filter(x=>!q||(x.nome||"").toLowerCase().includes(q)||(x.cidade||"").toLowerCase().includes(q));
+  const chip = (on) => ({background:on?S.grad:S.card,color:on?"#fff":S.sub,border:"1px solid "+(on?"transparent":S.borda),borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer"});
+  return (
+    <div>
+      <Card>
+        <div style={{fontWeight:800,color:S.txt,marginBottom:4}}>🎯 Buscar lojas no Google Maps</div>
+        <div style={{fontSize:12,color:S.sub,marginBottom:10}}>O agente busca, tira quem já é cliente ou já está no CRM e ordena pelas melhores oportunidades. Ele não manda mensagem para ninguém.</div>
+        <input value={cidade} onChange={e=>setCidade(e.target.value)} placeholder="Cidade e estado (ex: Criciúma SC)" style={{width:"100%",boxSizing:"border-box",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,outline:"none",marginBottom:10}}/>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
+          {TERMOS_PROSP.map(t=><button key={t} onClick={()=>setTermos(x=>x.includes(t)?x.filter(y=>y!==t):[...x,t])} style={chip(termos.includes(t))}>{termos.includes(t)?"✓ ":""}{t}</button>)}
+        </div>
+        <Btn full onClick={buscar} disabled={buscando||!cidade.trim()||!termos.length}>{buscando?"Buscando no Google Maps…":"🔎 Buscar lojas"}</Btn>
+        {aviso&&<div style={{fontSize:13,marginTop:10,color:aviso.startsWith("✅")?S.ciano:"#F59E0B"}}>{aviso}</div>}
+      </Card>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
+        {[{v:"novo",l:"🆕 Para contatar"},{v:"contatado",l:"📨 Contatados"},{v:"lead",l:"✅ Viraram lead"},{v:"descartado",l:"❌ Descartados"}].map(f=><button key={f.v} onClick={()=>setFiltro(f.v)} style={chip(filtro===f.v)}>{f.l} <span style={{opacity:.75}}>{cont(f.v)}</span></button>)}
+      </div>
+      <input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Filtrar por nome ou cidade" style={{width:"100%",boxSizing:"border-box",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"10px 14px",color:S.txt,fontSize:14,marginBottom:12,outline:"none"}}/>
+      {vis.length===0&&<Card><div style={{color:S.dim,fontSize:13,textAlign:"center"}}>Nada aqui. {filtro==="novo"?"Faça uma busca acima.":""}</div></Card>}
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(330px,1fr))",gap:"0 12px"}}>
+      {vis.map(p=>{
+        const wa = p.telefone_intl ? `https://wa.me/${p.telefone_intl}?text=${encodeURIComponent(msgProsp(p,usuario))}` : null;
+        const bt = {border:"none",borderRadius:8,padding:"7px 10px",fontSize:12,fontWeight:700,cursor:"pointer",textDecoration:"none",display:"inline-block"};
+        return (
+          <Card key={p.place_id} style={{padding:14}}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8}}>
+              <div style={{fontWeight:800,color:S.txt}}>{p.nome}</div>
+              <span style={{background:p.score>=60?"#FF2E9322":p.score>=40?"#FF8A0022":"#ffffff14",color:p.score>=60?S.rosa:p.score>=40?S.laranja:S.sub,borderRadius:999,padding:"2px 9px",fontSize:12,fontWeight:800,whiteSpace:"nowrap"}}>{p.score} pts</span>
+            </div>
+            <div style={{fontSize:12,color:S.sub,margin:"4px 0"}}>{[p.cidade,p.uf].filter(Boolean).join("-")} · {p.telefone||"sem telefone"}{p.nota?` · ⭐ ${p.nota} (${p.avaliacoes})`:""}</div>
+            {p.motivo&&<div style={{fontSize:12,color:S.ciano,marginBottom:8}}>{p.motivo}</div>}
+            <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+              {wa&&<a href={wa} target="_blank" rel="noreferrer" onClick={()=>p.status==="novo"&&mudar(p,"contatado")} style={{...bt,background:"#25D366",color:"#062"}}>💬 WhatsApp</a>}
+              {p.telefone&&<a href={`tel:${p.telefone_intl?"+"+p.telefone_intl:p.telefone}`} style={{...bt,background:"#ffffff14",color:S.txt}}>📞 Ligar</a>}
+              {p.maps_url&&<a href={p.maps_url} target="_blank" rel="noreferrer" style={{...bt,background:"#ffffff14",color:S.txt}}>📍 Maps</a>}
+              {p.site&&<a href={p.site} target="_blank" rel="noreferrer" style={{...bt,background:"#ffffff14",color:S.txt}}>🌐 Site</a>}
+              {p.status!=="lead"&&<button onClick={()=>virarLead(p)} style={{...bt,background:S.verde,color:"#fff"}}>✅ Virou lead</button>}
+              {p.status!=="descartado"&&<button onClick={()=>mudar(p,"descartado")} style={{...bt,background:"#EF444422",color:"#EF4444"}}>❌</button>}
+              {p.status==="descartado"&&<button onClick={()=>mudar(p,"novo")} style={{...bt,background:"#ffffff14",color:S.txt}}>↩️ Voltar</button>}
+            </div>
+          </Card>
+        );
+      })}
+      </div>
+    </div>
+  );
+}
+
 function CRM({usuario, onCriarPedido}) {
   const [leads, setLeads] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [modo, setModo] = useState("conversas");
   const [busca, setBusca] = useState("");
+  const [prod, setProd] = useState("todos");
+  const [classificando, setClassificando] = useState("");
   const [sel, setSel] = useState(null);
 
   const carregar = async () => {
@@ -1922,14 +2012,24 @@ function CRM({usuario, onCriarPedido}) {
     onVoltar={()=>{setSel(null);carregar();}} onSalvo={carregar} onCriarPedido={onCriarPedido}/>;
 
   const q = busca.trim().toLowerCase();
-  const lista = leads.filter(l=>!q || (l.nome||"").toLowerCase().includes(q) || (l.loja||"").toLowerCase().includes(q) || (l.telefone||"").includes(q.replace(/\D/g,"")||"§"));
+  const bateProd = (l,f) => { const p=produtoDe(l); return f==="todos" || (f==="sem"?!p : (p===f||p==="ambos")); };
+  const contProd = (f) => leads.filter(l=>bateProd(l,f)).length;
+  const lista = leads.filter(l=>bateProd(l,prod)).filter(l=>!q || (l.nome||"").toLowerCase().includes(q) || (l.loja||"").toLowerCase().includes(q) || (l.telefone||"").includes(q.replace(/\D/g,"")||"§"));
+  const classificar = async () => {
+    const sem = leads.filter(l=>!produtoDe(l));
+    for (let i=0;i<sem.length;i++) {
+      setClassificando(`${i+1}/${sem.length}`);
+      await fetch("/api/ia?acao=lead",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({telefone:sem[i].telefone})}).catch(()=>{});
+    }
+    setClassificando(""); carregar();
+  };
   const naoLidas = leads.reduce((t,l)=>t+(l.nao_lidas||0),0);
   const atrasados = leads.filter(l=>l.proxima_data && l.proxima_data<=hoje() && !["fechado","perdido"].includes(l.etapa));
 
   return (
     <div style={{padding:16}}>
       <div style={{display:"flex",background:S.card,borderRadius:12,padding:4,marginBottom:12}}>
-        {[{v:"conversas",l:`💬 Conversas${naoLidas?` (${naoLidas})`:""}`},{v:"funil",l:"📊 Funil"},{v:"ia",l:"🤖 IA"}].map(t=>(
+        {[{v:"conversas",l:`💬 Conversas${naoLidas?` (${naoLidas})`:""}`},{v:"funil",l:"📊 Funil"},{v:"prosp",l:"🎯 Prospecção"},{v:"ia",l:"🤖 IA"}].map(t=>(
           <button key={t.v} onClick={()=>setModo(t.v)} style={{flex:1,background:modo===t.v?S.verde:"none",color:modo===t.v?"#fff":S.sub,border:"none",borderRadius:9,padding:"10px 0",fontSize:14,fontWeight:800,cursor:"pointer"}}>{t.l}</button>
         ))}
       </div>
@@ -1939,8 +2039,14 @@ function CRM({usuario, onCriarPedido}) {
           ⏰ <b>{atrasados.length}</b> follow-up{atrasados.length>1?"s":""} para hoje ou atrasado{atrasados.length>1?"s":""}: {atrasados.slice(0,4).map(l=>l.nome||telBonito(l.telefone)).join(", ")}{atrasados.length>4?"…":""}
         </div>
       )}
-      {modo!=="ia"&&<input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Buscar nome, loja ou telefone"
+      {modo!=="ia"&&modo!=="prosp"&&<input value={busca} onChange={e=>setBusca(e.target.value)} placeholder="🔍 Buscar nome, loja ou telefone"
         style={{width:"100%",boxSizing:"border-box",background:S.card,border:"1px solid "+S.borda,borderRadius:10,padding:"11px 14px",color:S.txt,fontSize:14,marginBottom:12,outline:"none"}}/>}
+      {modo!=="ia"&&modo!=="prosp"&&<div style={{display:"flex",gap:6,marginBottom:12,flexWrap:"wrap",alignItems:"center"}}>
+        {[{v:"todos",l:"Todos"},{v:"baldinhos",l:"🪣 Baldinhos"},{v:"copos",l:"🥤 Copos/potes"},{v:"sem",l:"❓ Sem produto"}].map(f=>(
+          <button key={f.v} onClick={()=>setProd(f.v)} style={{background:prod===f.v?S.grad:S.card,color:prod===f.v?"#fff":S.sub,border:"1px solid "+(prod===f.v?"transparent":S.borda),borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer"}}>{f.l} <span style={{opacity:.75}}>{contProd(f.v)}</span></button>
+        ))}
+        {contProd("sem")>0&&<button onClick={classificar} disabled={!!classificando} style={{background:"#7C3AED",color:"#fff",border:"none",borderRadius:999,padding:"6px 12px",fontSize:13,fontWeight:700,cursor:"pointer",opacity:classificando?0.7:1}}>{classificando?`🤖 Classificando ${classificando}…`:"🤖 Classificar com IA"}</button>}
+      </div>}
       {carregando&&<div style={{textAlign:"center",color:S.dim,padding:30}}>Carregando…</div>}
       {!carregando&&!erro&&leads.length===0&&<Card><div style={{color:S.dim,fontSize:13,textAlign:"center"}}>Nenhuma conversa ainda. Assim que o webhook da YCloud estiver ligado, cada mensagem nova do 99966-8902 aparece aqui sozinha.</div></Card>}
 
@@ -1960,7 +2066,7 @@ function CRM({usuario, onCriarPedido}) {
                 <span style={{fontSize:13,color:S.sub,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.ultima_msg||"—"}</span>
                 {l.nao_lidas>0&&<span style={{background:S.verde,color:"#fff",borderRadius:999,fontSize:11,fontWeight:800,padding:"1px 7px",flexShrink:0}}>{l.nao_lidas}</span>}
               </div>
-              <div style={{fontSize:11,color:e.c,marginTop:3}}>{e.l}{l.vendedor?` · ${l.vendedor}`:""}{TEMP[l.ia?.temperatura]?<span style={{color:TEMP[l.ia.temperatura].c}}> · {TEMP[l.ia.temperatura].l}</span>:null}{l.ia?.aguardando==="nos"&&!(l.ultima_msg||"").startsWith("Você:")?<span style={{color:"#F59E0B"}}> · ⏳ esperando resposta</span>:null}</div>
+              <div style={{fontSize:11,color:e.c,marginTop:3}}>{e.l}{l.vendedor?` · ${l.vendedor}`:""}{produtoDe(l)?<span style={{color:S.ciano}}> · {produtoDe(l)==="copos"?"🥤 Copos":produtoDe(l)==="baldinhos"?"🪣 Baldinhos":"🪣🥤 Os dois"}</span>:null}{TEMP[l.ia?.temperatura]?<span style={{color:TEMP[l.ia.temperatura].c}}> · {TEMP[l.ia.temperatura].l}</span>:null}{l.ia?.aguardando==="nos"&&!(l.ultima_msg||"").startsWith("Você:")?<span style={{color:"#F59E0B"}}> · ⏳ esperando resposta</span>:null}</div>
             </div>
           </div>
         );
@@ -1976,6 +2082,7 @@ function CRM({usuario, onCriarPedido}) {
       )}
       </div>
       {modo==="ia" && <PainelIA/>}
+      {modo==="prosp" && <Prospeccao usuario={usuario} onVirouLead={carregar}/>}
       {modo==="funil" && ETAPAS.map(e=>{
         const g = lista.filter(l=>(l.etapa||"novo")===e.v);
         const total = g.reduce((t,l)=>t+(Number(l.valor)||0),0);
