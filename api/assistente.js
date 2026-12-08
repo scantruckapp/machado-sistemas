@@ -18,6 +18,51 @@ const sb = async (path) => {
 const hojeBR = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
 const n = (v) => Math.round((Number(v) || 0) * 100) / 100;
 
+// horário de Brasília e horário comercial (seg–sex 08–18h, sáb 08–12h)
+const brt = (iso) => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const partesBR = (iso) => {
+  const d = new Date(new Date(iso).toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
+  return { dia: d.getDay(), h: d.getHours() + d.getMinutes() / 60 };
+};
+const comercial = (iso) => { const { dia, h } = partesBR(iso); return (dia >= 1 && dia <= 5 && h >= 8 && h < 18) || (dia === 6 && h >= 8 && h < 12); };
+const fmtMin = (m) => m == null ? '-' : m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${(m / 60).toFixed(1)} h` : `${(m / 1440).toFixed(1)} dias`;
+const mediana = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+
+// Métricas de atendimento calculadas no código (exatas)
+function metricas(msgs, nomes) {
+  const porTel = {};
+  msgs.forEach((m) => (porTel[m.telefone] = porTel[m.telefone] || []).push(m));
+  const dentro = [], fora = [], piores = [], semResp = [];
+  let saidas = 0, entradas = 0;
+  for (const [tel, lista] of Object.entries(porTel)) {
+    lista.forEach((m) => (m.direcao === 'saida' ? saidas++ : entradas++));
+    for (let i = 0; i < lista.length; i++) {
+      const m = lista[i];
+      if (m.direcao !== 'entrada' || (i > 0 && lista[i - 1].direcao === 'entrada')) continue; // 1ª msg de cada bloco do cliente
+      const resp = lista.slice(i + 1).find((x) => x.direcao === 'saida');
+      const nome = nomes[tel] || tel;
+      if (!resp) {
+        const espera = (Date.now() - new Date(m.criado_em)) / 60000;
+        if (espera > 30) semResp.push(`${nome}: mandou ${brt(m.criado_em)} ("${(m.texto || '').slice(0, 60)}") — sem resposta há ${fmtMin(espera)}`);
+        continue;
+      }
+      const min = (new Date(resp.criado_em) - new Date(m.criado_em)) / 60000;
+      (comercial(m.criado_em) ? dentro : fora).push(min);
+      piores.push({ min, txt: `${nome}: cliente ${brt(m.criado_em)} → resposta ${brt(resp.criado_em)} = ${fmtMin(min)} (${comercial(m.criado_em) ? 'DENTRO' : 'fora'} do horário comercial)` });
+    }
+  }
+  piores.sort((a, b) => b.min - a.min);
+  const ate = (a, lim) => (a.length ? Math.round((a.filter((x) => x <= lim).length / a.length) * 100) + '%' : '-');
+  return `Período: últimos 30 dias. Horário comercial considerado: seg–sex 08h–18h, sáb 08h–12h (horário de Brasília).
+Mensagens de clientes: ${entradas} | mensagens da equipe registradas: ${saidas}${saidas === 0 ? ' (ATENÇÃO: nenhuma resposta da equipe está sendo registrada — provavelmente as respostas enviadas pelo celular não estão chegando ao sistema)' : ''}
+Tempo de 1ª resposta — DENTRO do horário comercial: ${dentro.length} casos, mediana ${fmtMin(mediana(dentro))}, respondidas em até 5 min: ${ate(dentro, 5)}, até 30 min: ${ate(dentro, 30)}
+Tempo de 1ª resposta — FORA do horário comercial: ${fora.length} casos, mediana ${fmtMin(mediana(fora))}
+Clientes sem resposta agora (${semResp.length}):
+${semResp.slice(0, 15).join('\n') || '(nenhum)'}
+Maiores demoras:
+${piores.slice(0, 10).map((x) => x.txt).join('\n') || '(nenhuma)'}`;
+}
+
 function resumoPedido(p) {
   const pago = (p.entradas || []).reduce((s, e) => s + (Number(e.valor) || 0), 0);
   const itens = (p.kits || []).map((k) => {
@@ -50,12 +95,12 @@ async function contexto() {
   const [pedidos, leads, msgs] = await Promise.all([
     sb('/pedidos?select=*&order=data_pedido.desc&limit=400'),
     sb('/crm_leads?select=telefone,nome,loja,cidade,interesse,etapa,vendedor,valor,proxima_acao,proxima_data,motivo_perda,ultima_msg,ultima_msg_em,ultima_entrada,ia&order=ultima_msg_em.desc.nullslast&limit=150'),
-    sb(`/crm_mensagens?select=telefone,direcao,origem,texto,criado_em&criado_em=gte.${new Date(Date.now() - 14 * 864e5).toISOString()}&order=criado_em.asc&limit=1500`),
+    sb(`/crm_mensagens?select=telefone,direcao,origem,texto,criado_em&criado_em=gte.${new Date(Date.now() - 30 * 864e5).toISOString()}&order=criado_em.asc&limit=4000`),
   ]);
 
   const linhasPed = pedidos.map(resumoPedido).join('\n');
   const linhasLeads = leads.map((l) => [
-    l.nome || l.telefone, l.loja, l.cidade, `etapa:${l.etapa || 'novo'}`, l.interesse, l.valor ? `R$${l.valor}` : '',
+    l.nome || l.telefone, l.loja, l.cidade, `etapa:${l.etapa || 'novo'}`, `produto:${l.interesse || l.ia?.interesse || 'não identificado'}`, l.valor ? `R$${l.valor}` : '',
     l.ia?.temperatura, l.ia?.resumo ? `resumo:${l.ia.resumo}` : '', l.ia?.objecoes?.length ? `objeções:${l.ia.objecoes.join(',')}` : '',
     l.proxima_acao ? `próx:${l.proxima_acao} ${l.proxima_data || ''}` : '', l.motivo_perda ? `perdido:${l.motivo_perda}` : '',
     l.ultima_msg_em ? `última msg ${l.ultima_msg_em.slice(0, 16)}` : '',
@@ -67,7 +112,7 @@ async function contexto() {
   const nomes = Object.fromEntries(leads.map((l) => [l.telefone, l.nome || l.loja || l.telefone]));
   let conversas = '';
   for (const [tel, lista] of Object.entries(porTel)) {
-    const b = `\n# ${nomes[tel] || tel}\n` + lista.slice(-25).map((m) => `${m.criado_em.slice(5, 16)} ${m.direcao === 'entrada' ? 'CLIENTE' : 'NÓS'}: ${(m.texto || '').slice(0, 300)}`).join('\n');
+    const b = `\n# ${nomes[tel] || tel}\n` + lista.slice(-25).map((m) => `${brt(m.criado_em)} ${m.direcao === 'entrada' ? 'CLIENTE' : 'NÓS'}: ${(m.texto || '').slice(0, 300)}`).join('\n');
     if (conversas.length + b.length > 40000) break;
     conversas += b;
   }
@@ -75,7 +120,8 @@ async function contexto() {
   let base = '';
   try { const [c] = await sb('/crm_config?chave=eq.base_ia&select=valor'); base = c?.valor || ''; } catch {}
 
-  return { linhasPed, linhasLeads, conversas, base, qtdPed: pedidos.length, qtdLeads: leads.length };
+  const atendimento = metricas(msgs, nomes);
+  return { linhasPed, linhasLeads, conversas, base, atendimento, qtdPed: pedidos.length, qtdLeads: leads.length };
 }
 
 export default async function handler(req, res) {
@@ -88,7 +134,7 @@ export default async function handler(req, res) {
     const c = await contexto();
 
     const sistema = `Você é o assistente de gestão da Machado Sistemas (Tubarão-SC), conversando com ${usuario || 'o dono'} dentro do sistema interno.
-A empresa vende kits de baldinhos automáticos para açaiterias/sorveterias e copos/potes de papel personalizados. Vendedora: Yasmin. Hoje é ${hojeBR()}.
+A empresa vende kits de baldinhos automáticos para açaiterias/sorveterias e copos/potes de papel personalizados. Vendedora: Yasmin. Hoje é ${hojeBR()} (horário de Brasília).
 
 COMO RESPONDER
 - Português do Brasil, direto, como um gerente/consultor experiente. Use listas e números.
@@ -102,10 +148,13 @@ ${c.base || '(sem base cadastrada)'}
 PEDIDOS (${c.qtdPed}, mais recentes primeiro) — data | cliente | cidade | itens | total | pago | situação | envio | ...
 ${c.linhasPed || '(nenhum)'}
 
-LEADS DO CRM (${c.qtdLeads})
+LEADS DO CRM (${c.qtdLeads}) — o campo 'produto' diz se o lead é de baldinhos, copos ou os dois; use-o para separar as conversas por produto
 ${c.linhasLeads || '(nenhum)'}
 
-CONVERSAS DO WHATSAPP COMERCIAL (últimos 14 dias)
+MÉTRICAS DE ATENDIMENTO NO WHATSAPP (calculadas pelo sistema — números exatos, use-os para responder sobre tempo de resposta e horário)
+${c.atendimento}
+
+CONVERSAS DO WHATSAPP COMERCIAL (últimos 30 dias; horários já em Brasília; CLIENTE = cliente, NÓS = equipe)
 ${c.conversas || '(nenhuma)'}`;
 
     const r = await fetch('https://api.openai.com/v1/chat/completions', {
