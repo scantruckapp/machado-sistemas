@@ -9,6 +9,8 @@ import { BASE_PADRAO } from './ia.js';
 
 const env = (k, p = '') => process.env[k] || p;
 const soDig = (t) => String(t || '').replace(/\D/g, '');
+// compara números ignorando o 9º dígito (o WhatsApp às vezes entrega 5548 9947-1555 em vez de 5548 99947-1555)
+const chaveTel = (t) => { let d = soDig(t); if (d.length >= 12 && d.startsWith('55')) d = d.slice(2); return d.slice(0, 2) + d.slice(-8); };
 
 const sb = async (path, opts = {}) => {
   const r = await fetch(`${env('SUPABASE_URL')}/rest/v1${path}`, {
@@ -69,7 +71,7 @@ Responda SOMENTE em JSON: {"resposta":"mensagem para o cliente","passar_para_hum
 export async function sdrDeveResponder(telefone) {
   const cfg = await configSDR();
   const tel = soDig(telefone);
-  if (!cfg.ativo || !cfg.numeros.includes(tel)) return null;          // SÓ números da lista de teste
+  if (!cfg.ativo || !cfg.numeros.some((n) => chaveTel(n) === chaveTel(tel))) return null; // SÓ números da lista de teste
   const [pausa] = (await sb(`/crm_config?chave=eq.sdr_humano_${tel}&select=valor`, { headers: { Prefer: '' } })) || [];
   if (pausa?.valor === '1') return null;                              // já passou para a Yasmin
   const msgs = ((await sb(`/crm_mensagens?telefone=eq.${tel}&select=direcao,texto,criado_em&order=criado_em.desc&limit=30`, { headers: { Prefer: '' } })) || []).reverse();
@@ -97,7 +99,8 @@ export default async function handler(req, res) {
     }
     if (req.query.acao === 'reativar') { // volta o SDR a responder um número de teste
       const tel = soDig(req.body?.telefone);
-      await sb(`/crm_config?chave=eq.sdr_humano_${tel}`, { method: 'DELETE' });
+      const sem9 = tel.length === 13 ? tel.slice(0, 4) + tel.slice(5) : tel;
+      for (const t of new Set([tel, sem9])) await sb(`/crm_config?chave=eq.sdr_humano_${t}`, { method: 'DELETE' });
       return res.status(200).json({ ok: true });
     }
     return res.status(400).json({ mensagem: 'Ação inválida.' });
