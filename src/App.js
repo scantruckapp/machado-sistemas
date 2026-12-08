@@ -1738,6 +1738,74 @@ function ImportarConversas({onFeito}) {
   );
 }
 
+// ── SDR com IA (modo teste) ──
+function PainelSDR() {
+  const [cfg, setCfg] = useState({ativo:false, numeros:["5548999471555"]});
+  const [nums, setNums] = useState("5548999471555");
+  const [salvo, setSalvo] = useState("");
+  const [hist, setHist] = useState([]);
+  const [txt, setTxt] = useState("");
+  const [pensando, setPensando] = useState(false);
+  const [info, setInfo] = useState(null);
+  useEffect(()=>{ fetch("/api/sdr?acao=config").then(r=>r.json()).then(d=>{ if(d&&d.numeros){ setCfg(d); setNums(d.numeros.join(", ")); } }).catch(()=>{}); },[]);
+  const salvar = async (ativo) => {
+    const numeros = nums.split(/[,;\s]+/).map(x=>x.replace(/\D/g,"")).filter(x=>x.length>=10).map(x=>x.length<=11?"55"+x:x);
+    try {
+      await sbFetch("/crm_config?on_conflict=chave",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({chave:"sdr",valor:JSON.stringify({ativo,numeros}),atualizado_em:new Date().toISOString()})});
+      for (const n of numeros) await fetch("/api/sdr?acao=reativar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({telefone:n})}).catch(()=>{});
+      setCfg({ativo,numeros}); setNums(numeros.join(", ")); setSalvo(ativo?"✅ SDR ligado só para esses números.":"⏸️ SDR desligado."); setTimeout(()=>setSalvo(""),4000);
+    } catch(e){ alert("Erro: "+e.message); }
+  };
+  const enviar = async () => {
+    const q = txt.trim(); if(!q||pensando) return;
+    const novo = [...hist,{role:"user",content:q}]; setHist(novo); setTxt(""); setPensando(true);
+    try {
+      const r = await fetch("/api/sdr?acao=simular",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({historico:novo})});
+      const d = await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.mensagem||("Erro "+r.status));
+      setHist(h=>[...h,{role:"assistant",content:d.resposta}]); setInfo(d);
+    } catch(e){ setHist(h=>[...h,{role:"assistant",content:"⚠️ "+e.message}]); }
+    setPensando(false);
+  };
+  return (<>
+    <Card>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
+        <div><div style={{fontWeight:800,color:S.txt}}>🤖 SDR automático <span style={{fontSize:11,background:"#FF8A0022",color:S.laranja,borderRadius:999,padding:"2px 8px",marginLeft:4}}>MODO TESTE</span></div>
+        <div style={{fontSize:12,color:S.sub,marginTop:3}}>Responde sozinho no WhatsApp <b>só</b> os números abaixo. Os clientes continuam com a Yasmin.</div></div>
+        <span style={{fontSize:13,fontWeight:800,color:cfg.ativo?"#10B981":S.dim,whiteSpace:"nowrap"}}>{cfg.ativo?"● LIGADO":"○ desligado"}</span>
+      </div>
+      <div style={{fontSize:12,color:S.sub,margin:"12px 0 4px"}}>Números de teste (com DDD, separados por vírgula)</div>
+      <input value={nums} onChange={e=>setNums(e.target.value)} style={{width:"100%",boxSizing:"border-box",background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"10px 12px",color:S.txt,fontSize:14,outline:"none",marginBottom:10}}/>
+      <div style={{display:"flex",gap:8}}>
+        <Btn full onClick={()=>salvar(true)}>{cfg.ativo?"💾 Salvar números":"▶️ Ligar teste"}</Btn>
+        {cfg.ativo&&<Btn v="secondary" onClick={()=>salvar(false)}>⏸️ Desligar</Btn>}
+      </div>
+      {salvo&&<div style={{color:S.ciano,fontSize:13,marginTop:8}}>{salvo}</div>}
+      <div style={{fontSize:11,color:S.dim,marginTop:8}}>Quando o SDR passa o atendimento para a Yasmin, ele para de responder aquele número. Ligar/salvar de novo reativa os números de teste.</div>
+    </Card>
+    <Card>
+      <div style={{fontWeight:800,color:S.txt,marginBottom:4}}>🧪 Simulador</div>
+      <div style={{fontSize:12,color:S.sub,marginBottom:10}}>Converse como se fosse um cliente. Nada é enviado no WhatsApp.</div>
+      <div style={{maxHeight:380,overflowY:"auto",marginBottom:10}}>
+        {hist.length===0&&<div style={{fontSize:13,color:S.dim}}>Ex: "Oi, vi o anúncio dos baldinhos, quanto custa?"</div>}
+        {hist.map((m,i)=>(
+          <div key={i} style={{display:"flex",justifyContent:m.role==="user"?"flex-start":"flex-end",marginBottom:8}}>
+            <div style={{maxWidth:"82%",background:m.role==="user"?S.card2:"linear-gradient(135deg,#1F6BFF,#2F8BFF)",border:"1px solid "+S.borda,borderRadius:14,padding:"8px 12px",color:S.txt,fontSize:14,whiteSpace:"pre-wrap"}}>
+              <div style={{fontSize:10,color:m.role==="user"?S.dim:"#DCE6FF",marginBottom:2}}>{m.role==="user"?"Cliente (você)":"🤖 SDR"}</div>{m.content}
+            </div>
+          </div>
+        ))}
+        {pensando&&<div style={{fontSize:13,color:S.sub,textAlign:"right"}}>🤖 digitando…</div>}
+      </div>
+      {info?.passar_para_humano&&<div style={{fontSize:12,background:"#10B98122",color:"#10B981",borderRadius:10,padding:"8px 10px",marginBottom:10}}>👩‍💼 Passaria para a Yasmin: {info.motivo||"qualificação completa"}{info.qualificacao?` · ${Object.entries(info.qualificacao).filter(([k,v])=>v).map(([k,v])=>k+": "+v).join(" · ")}`:""}</div>}
+      <div style={{display:"flex",gap:8}}>
+        <input value={txt} onChange={e=>setTxt(e.target.value)} onKeyDown={e=>e.key==="Enter"&&enviar()} placeholder="Escreva como cliente…" style={{flex:1,minWidth:0,background:S.card2,border:"1px solid "+S.borda,borderRadius:10,padding:"10px 12px",color:S.txt,fontSize:14,outline:"none"}}/>
+        <Btn onClick={enviar} disabled={pensando||!txt.trim()}>Enviar</Btn>
+        {hist.length>0&&<Btn v="secondary" onClick={()=>{setHist([]);setInfo(null);}}>🧹</Btn>}
+      </div>
+    </Card>
+  </>);
+}
+
 function PainelIA() {
   const [dias, setDias] = useState(7);
   const [rel, setRel] = useState(null);
@@ -1767,6 +1835,7 @@ function PainelIA() {
   const Item = ({children}) => <div style={{padding:"8px 0",borderTop:"1px solid "+S.borda,fontSize:13,color:S.txt}}>{children}</div>;
   return (
     <div>
+      <PainelSDR/>
       <ImportarConversas/>
       <Card>
         <div style={{fontWeight:800,color:S.txt,marginBottom:4}}>📈 Relatório da equipe</div>
