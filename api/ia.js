@@ -95,7 +95,7 @@ Devolva este JSON:
  "resumo": "2-3 frases do que aconteceu e onde está a negociação",
  "temperatura": "quente | morno | frio",
  "etapa_sugerida": "novo | orcamento | negociando | fechado | perdido",
- "interesse": "copos | baldinhos | ambos | null",
+ "interesse": "copos | baldinhos | ambos | null (copos = copos/potes de papel personalizados; baldinhos = kits de baldinhos automáticos; só null se a conversa não der nenhuma pista)",
  "dados": {"nome": null, "loja": null, "cidade": null, "produto": null, "quantidade": null},
  "objecoes": ["objeções ou dúvidas do cliente, curtas (ex: preço alto, prazo, pedido mínimo)"],
  "aguardando": "cliente | nos | ninguem",
